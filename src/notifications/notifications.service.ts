@@ -70,7 +70,7 @@ export class NotificationsService {
     );
   }
 
-  // ✅ CORREGIDO: Actualiza todos los del usuario en lugar de borrar
+  // Actualiza todos los del usuario en lugar de borrar
   async markAllAsRead(userId: string) {
     return await this.notificationRepository.update(
       { userId: String(userId) } as any,
@@ -85,11 +85,11 @@ export class NotificationsService {
     return unreadNotifications.length;
   }
 
-  // ✅ NUEVO: Crear notificación de cierre de ticket
+  // Crear notificación de cierre de ticket
   async notifyTicketClosure(ticket: any, userId: string) {
     await this.createNotification({
       userId,
-      title: '✅ Ticket cerrado exitosamente',
+      title: ' Ticket cerrado exitosamente',
       message: `El ticket ${ticket.caseNumber} ha sido cerrado correctamente.`,
       type: 'ticket_closure',
       ticketId: ticket._id.toString(),
@@ -98,8 +98,8 @@ export class NotificationsService {
     this.logger.log(`🔔 Notificación de cierre enviada para ticket ${ticket.caseNumber}`);
   }
 
-  // ✅ NUEVO: Crear notificación de asignación manual
-  async notifyManualAssignment(ticket: any, assignedUserId: string, assignedBy: string) {
+  // crear notificación de asignación manual
+   async notifyManualAssignment(ticket: any, assignedUserId: string, assignedBy: string) {
     await this.createNotification({
       userId: assignedUserId,
       title: '🎫 Nuevo ticket asignado',
@@ -111,32 +111,32 @@ export class NotificationsService {
     this.logger.log(`🔔 Notificación de asignación manual enviada para ticket ${ticket.caseNumber}`);
   }
 
-// ✅ NUEVO: Crear notificación de resumen al iniciar sesión
-async notifyLoginSummary(userId: string) {
-  try {
-    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
-    const staleTickets = await this.ticketsService.findDelayedTickets(twoHoursAgo);
 
-    if (staleTickets.length > 0) {
-      const ticketNumbers = staleTickets.map(t => t.caseNumber);
-      const preview = ticketNumbers.slice(0, 3).join(', '); // ✅ Solo los primeros 3 en el mensaje
-      const suffix = ticketNumbers.length > 3 ? `... y ${ticketNumbers.length - 3} más` : '';
+// Crear notificación de resumen al iniciar sesión
+ async notifyLoginSummary(userId: string) {
+    try {
+      const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+      const staleTickets = await this.ticketsService.findDelayedTickets(twoHoursAgo);
 
-      await this.createNotification({
-        userId,
-        title: `⚠️ ${staleTickets.length} ticket(s) requieren revisión`,
-        message: `Al iniciar sesión, detectamos ${staleTickets.length} ticket(s) sin actualizar por más de 1 hora: ${preview}${suffix}`,
-        type: 'login_stale_alert',
-        ticketNumbers,
-        // ticketNumber NO se envía aquí para evitar que el frontend abra un modal
-      });
+      if (staleTickets.length > 0) {
+        const ticketNumbers = staleTickets.map(t => t.caseNumber);
+        const preview = ticketNumbers.slice(0, 3).join(', ');
+        const suffix = ticketNumbers.length > 3 ? `... y ${ticketNumbers.length - 3} más` : '';
 
-      this.logger.log(`🔔 Notificación de ${staleTickets.length} tickets stale enviada`);
+        await this.createNotification({
+          userId,
+          title: `⚠️ ${staleTickets.length} ticket(s) requieren revisión`,
+          message: `Al iniciar sesión, detectamos ${staleTickets.length} ticket(s) sin actualizar por más de 1 hora: ${preview}${suffix}`,
+          type: 'login_stale_alert',
+          ticketNumbers,
+        });
+
+        this.logger.log(`🔔 Notificación de ${staleTickets.length} tickets stale enviada`);
+      }
+    } catch (error) {
+      this.logger.error('Error creando notificación de login:', error);
     }
-  } catch (error) {
-    this.logger.error('Error creando notificación de login:', error);
   }
-}
 
   // ==========================================
   // CRON JOBS
@@ -164,9 +164,12 @@ async notifyLoginSummary(userId: string) {
     }
   }
 
-  @Cron('*/10 * * * *') // Cada 10 minutos
-  async checkAndNotifyStaleTickets() {
-    this.logger.log('🔍 [CRON] Iniciando verificación de tickets sin asignar...');
+  // ==========================================
+  // CRON JOBS PARA ASIGNACIÓN AUTOMÁTICA DE TICKETS
+  // ==========================================
+  //@Cron('*/10 * * * *') // Cada 10 minutos
+  /*async checkAndNotifyStaleTickets() {
+    this.logger.log(' [CRON] Iniciando verificación de tickets sin asignar...');
 
     const fourHoursAgo = new Date(Date.now() - 4 * 60 * 60 * 1000);
     const unassignedStaleTickets = await this.ticketsService.findUnassignedStaleTickets(fourHoursAgo);
@@ -180,10 +183,10 @@ async notifyLoginSummary(userId: string) {
           operatorAsignado: assignedOperator._id.toString(),
         } as any);
 
-        // 2. ✅ NUEVO: Crear la notificación para el operador asignado
+        // 2.  NUEVO: Crear la notificación para el operador asignado
         await this.createNotification({
           userId: assignedOperator._id.toString(),
-          title: '🔄 Ticket asignado automáticamente',
+          title: ' Ticket asignado automáticamente',
           message: `Se te ha asignado el ticket ${ticket.caseNumber} por inactividad.`,
           type: 'ticket_auto_assignment',
           ticketId: ticket._id.toString(),
@@ -191,18 +194,18 @@ async notifyLoginSummary(userId: string) {
           ticketNumbers: [ticket.caseNumber],
         });
         
-        this.logger.log(`✅ Ticket ${ticket.caseNumber} asignado y notificado a ${assignedOperator.email}`);
+        this.logger.log(` Ticket ${ticket.caseNumber} asignado y notificado a ${assignedOperator.email}`);
       } else {
-        this.logger.warn(`⚠️ No se pudo asignar el ticket ${ticket.caseNumber}: No hay operadores disponibles.`);
+        this.logger.warn(` No se pudo asignar el ticket ${ticket.caseNumber}: No hay operadores disponibles.`);
       }
     }
-  }
+  }*/
 
-  private async assignTicketAutomatically(ticket: any): Promise<any> {
+  /*private async assignTicketAutomatically(ticket: any): Promise<any> {
     return null;
-  }
+  }*/
 
-  private async getLeastLoadedOperator(): Promise<any> {
+  /*private async getLeastLoadedOperator(): Promise<any> {
     return null;
-  }
+  }*/
 }

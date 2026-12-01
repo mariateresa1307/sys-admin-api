@@ -27,6 +27,8 @@ export class AuditInterceptor implements NestInterceptor {
     }
     const module = this.extractModule(controller);
     const clientIp = getClientIp(request);
+    const isTicketClose = url.includes('/close') && method === 'PUT';
+    const isTicketReopen = url.includes('/reopen') && method === 'PUT';
     const isLogout = handler === 'logout' || url.includes('/logout');
     const isLogin = handler === 'login' || url.includes('/login');
     const isPasswordChange = handler === 'changePassword' || url.includes('/change-password'); // ✅ NUEVO
@@ -66,16 +68,14 @@ export class AuditInterceptor implements NestInterceptor {
           if (isLogout) action = AuditAction.LOGOUT;
           else if (isLogin) action = AuditAction.LOGIN;
           else if (isPasswordChange) action = AuditAction.CAMBIO_CONTRASEÑA;
+          else if (isTicketClose) action = AuditAction.CIERRE_TICKET;      
+          else if (isTicketReopen) action = AuditAction.REAPERTURA_TICKET;
           else if (method === 'POST') action = AuditAction.CREATE;
           else if (isUpdate) action = AuditAction.UPDATE;
           else if (method === 'DELETE') action = AuditAction.DELETE;
 
           if (action && (user || isLogout || isLogin || isPasswordChange)) {
             const oldValue = (isUpdate || isDelete) ? (request as any).oldValue : undefined;
-            console.log('🔍 [INTERCEPTOR] isDelete:', isDelete);
-            console.log('🔍 [INTERCEPTOR] oldValue capturado:', oldValue);
-            console.log('🔍 [INTERCEPTOR] request.oldValue:', (request as any).oldValue);
-
             let detailsMessage = '';
             let recordIdToSave = params?.id;
 
@@ -85,6 +85,14 @@ export class AuditInterceptor implements NestInterceptor {
               detailsMessage = `Login de usuario ${userEmail || 'desconocido'}`;
             } else if (isPasswordChange) {
               detailsMessage = `Cambio de contraseña para usuario ${userEmail || 'desconocido'}`;
+            } else if (isTicketClose && oldValue) {
+              const caseNum = oldValue.caseNumber || 'S/N';
+              detailsMessage = `Cierre de Ticket: ${caseNum}`;
+              recordIdToSave = caseNum;
+            } else if (isTicketReopen && oldValue) {
+              const caseNum = oldValue.caseNumber || 'S/N';
+              detailsMessage = `Reapertura de Ticket: ${caseNum}`;
+              recordIdToSave = caseNum;
             } else if (isUpdate && (module === 'TICKET' || module === 'TICKETS') && oldValue) {
 
               const caseNum = oldValue.caseNumber || 'S/N';

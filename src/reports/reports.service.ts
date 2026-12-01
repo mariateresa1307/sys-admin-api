@@ -433,38 +433,48 @@ export class ReportsService {
   }
 
   // ============ GRUPO C — POR OPERADOR (TODOS LOS TICKETS) ============
+   // ============ GRUPO C — POR OPERADOR (TODOS LOS TICKETS) ============
   async GrupoC(tickets: any[]): Promise<ReporteModelGroupC> {
     try {
       console.log('📊 [GrupoC] Iniciando procesamiento. Tickets TOTALES recibidos:', tickets.length);
 
       const todosLosTickets = tickets;
 
-      // En ReportsService.ts - Método GrupoC
+      // ============================================
+      // 1. FILTRO POR TURNO (DÍA / NOCHE)
+      // ============================================
+      const recibidosDia = todosLosTickets.filter(t => {
+        const fecha = new Date((t as any).horaDeteccionNoc || t.createdAt);
+        const hora = fecha.getHours();
+        return hora >= 7 && hora < 19; // 7am - 7pm
+      });
 
-const recibidosDia = todosLosTickets.filter(t => {
-  const fecha = new Date((t as any).horaDeteccionNoc );
-  const hora = fecha.getHours();
-  return hora >= 7 && hora < 19; // 7am - 7pm
-});
-
-const recibidosNoche = todosLosTickets.filter(t => {
-  const fecha = new Date((t as any).horaDeteccionNoc );
-  const hora = fecha.getHours();
-  return hora < 7 || hora >= 19; // 7pm - 7am
-});
+      const recibidosNoche = todosLosTickets.filter(t => {
+        const fecha = new Date((t as any).horaDeteccionNoc || t.createdAt);
+        const hora = fecha.getHours();
+        return hora < 7 || hora >= 19; // 7pm - 7am
+      });
       
       // Para cerrados, usamos closedAt o updatedAt (momento de resolución)
       const cerradosDia = todosLosTickets.filter(t => 
-        t.status === TICKET_STATUS.CERRADO && this.esTurnoDiurno(new Date((t as any).closedAt || t.updatedAt))
+        (t.status === TICKET_STATUS.CERRADO || t.status === 'CERRADO') && 
+        this.esTurnoDiurno(new Date((t as any).closedAt || t.updatedAt || t.createdAt))
       );
       
       const cerradosNoche = todosLosTickets.filter(t => 
-        t.status === TICKET_STATUS.CERRADO && !this.esTurnoDiurno(new Date((t as any).closedAt || t.updatedAt))
+        (t.status === TICKET_STATUS.CERRADO || t.status === 'CERRADO') && 
+        !this.esTurnoDiurno(new Date((t as any).closedAt || t.updatedAt || t.createdAt))
       );
 
-      // 1. Tasas de rotación (Resueltos en el mismo turno / Recibidos en ese turno)
-      const tasaRotacionDiurna = recibidosDia.length > 0 ? Math.round((cerradosDia.length / recibidosDia.length) * 10000) / 100 : 0;
-      const tasaRotacionNocturna = recibidosNoche.length > 0 ? Math.round((cerradosNoche.length / recibidosNoche.length) * 10000) / 100 : 0;
+      // ============================================
+      // 2. TASAS DE ROTACIÓN Y EFICIENCIA
+      // ============================================
+      const tasaRotacionDiurna = recibidosDia.length > 0 
+        ? Math.round((cerradosDia.length / recibidosDia.length) * 10000) / 100 
+        : 0;
+      const tasaRotacionNocturna = recibidosNoche.length > 0 
+        ? Math.round((cerradosNoche.length / recibidosNoche.length) * 10000) / 100 
+        : 0;
 
       const totalRecibidosTurno = recibidosDia.length + recibidosNoche.length;
       const totalCerradosTurno = cerradosDia.length + cerradosNoche.length;
@@ -472,12 +482,16 @@ const recibidosNoche = todosLosTickets.filter(t => {
         ? Math.round((totalCerradosTurno / totalRecibidosTurno) * 10000) / 100 
         : 0;
 
-      // 2. Identificación de operadores
+      // ============================================
+      // 3. RECOLECCIÓN DE IDs DE OPERADORES
+      // ============================================
       const operadorIdsSet = new Set<string>();
       todosLosTickets.forEach(t => {
         if (t.operatorResponsable) operadorIdsSet.add(String(t.operatorResponsable).trim());
-        if ((t as any).operador) operadorIdsSet.add(String((t as any).operador).trim()); // Fallback legacy
+        if ((t as any).operador) operadorIdsSet.add(String((t as any).operador).trim());
         if (t.operatorAsignado) operadorIdsSet.add(String(t.operatorAsignado).trim());
+        // ✅ NUEVO: También recolectar el ID de quien cerró
+        if ((t as any).cerradoPor) operadorIdsSet.add(String((t as any).cerradoPor).trim());
       });
 
       const validObjectIds = Array.from(operadorIdsSet)
@@ -488,49 +502,67 @@ const recibidosNoche = todosLosTickets.filter(t => {
         ? await this.userRepository.find({ _id: { $in: validObjectIds } })
         : [];
 
-       const operadorMap = new Map<string, string>();
+      // ============================================
+      // 4. MAPA DE NOMBRES DE OPERADORES
+      // ============================================
+      const operadorMap = new Map<string, string>();
       operadoresDB.forEach(u => {
         const userId = u._id?.toString();
         if (!userId) return;
         const nombreCompleto = [
-          (u as any).primerNombre, (u as any).segundoNombre, (u as any).primerApellido, (u as any).segundoApellido
-        ].filter(Boolean).join(' ').trim() || (u as any).nombre || (u as any).username || (u as any).email || 'Usuario Desconocido';
+          (u as any).primerNombre, (u as any).segundoNombre, 
+          (u as any).primerApellido, (u as any).segundoApellido
+        ].filter(Boolean).join(' ').trim() || 
+        (u as any).nombre || (u as any).username || (u as any).email || 'Usuario Desconocido';
         operadorMap.set(userId, nombreCompleto);
       });
 
-
-           // 3. Conteo DESGLOSADO por operador
+      // ============================================
+      // 5. ESTRUCTURA DE CONTEO POR OPERADOR
+      // ============================================
       interface OperadorStats {
         name: string;
         cantidad: number;
         total: number;
         comoResponsable: number;
         comoAsignado: number;
-        cerrados: number;
+        cerrados: number; // ✅ NUEVO: Tickets cerrados por este operador
       }
-      // 3. Conteo por operador
-         const ticketsPorOperadorMap = new Map<string, OperadorStats>();
 
-         const getOrCreateStats = (opId: string): OperadorStats | null => {
+      const ticketsPorOperadorMap = new Map<string, OperadorStats>();
+
+      const getOrCreateStats = (opId: string): OperadorStats | null => {
         if (!opId || opId === 'undefined' || opId === 'null') return null;
         
         let opName = operadorMap.get(opId);
         if (!opName) {
-          opName = (!/^[0-9a-fA-F]{24}$/.test(opId) && opId.length > 3) ? opId : `ID: ${opId}`;
+          opName = (!/^[0-9a-fA-F]{24}$/.test(opId) && opId.length > 3) 
+            ? opId 
+            : `ID: ${opId}`;
         }
 
         if (!ticketsPorOperadorMap.has(opName)) {
-          ticketsPorOperadorMap.set(opName, { name: opName, cantidad: 0, total: 0, comoResponsable: 0, comoAsignado: 0, cerrados: 0 });
+          ticketsPorOperadorMap.set(opName, { 
+            name: opName, 
+            cantidad: 0, 
+            total: 0, 
+            comoResponsable: 0, 
+            comoAsignado: 0, 
+            cerrados: 0 
+          });
         }
         return ticketsPorOperadorMap.get(opName)!;
       };
-      
-           todosLosTickets.forEach(t => {
+
+      // ============================================
+      // 6. CONTEO PRINCIPAL POR TICKET
+      // ============================================
+      todosLosTickets.forEach(t => {
         const respId = String((t as any).operatorResponsable || (t as any).operador || '').trim();
         const asigId = String((t as any).operatorAsignado || '').trim();
         const isCerrado = (t.status === TICKET_STATUS.CERRADO || t.status === 'CERRADO');
 
-        // 1. Conteo por Responsabilidad (se mantiene igual)
+        // 6.1 Conteo por Responsabilidad
         if (respId) {
           const stats = getOrCreateStats(respId);
           if (stats) {
@@ -540,7 +572,7 @@ const recibidosNoche = todosLosTickets.filter(t => {
           }
         }
 
-        // 2. Conteo por Asignación (si es distinto al responsable, para no duplicar total)
+        // 6.2 Conteo por Asignación (si es distinto al responsable, para no duplicar total)
         if (asigId && asigId !== respId) {
           const stats = getOrCreateStats(asigId);
           if (stats) {
@@ -550,27 +582,36 @@ const recibidosNoche = todosLosTickets.filter(t => {
           }
         }
 
-        // 3.  Conteo de CIERRE (se suma al operador que realmente ejecutó el cierre)
-       if (isCerrado) {
+        // 6.3 ✅ Conteo de CIERRE (usando el campo 'cerradoPor')
+        if (isCerrado) {
           const closerId = String((t as any).cerradoPor || '').trim();
           
           if (closerId && closerId !== 'SYSTEM') {
             const stats = getOrCreateStats(closerId);
             if (stats) {
-              stats.cerrados += 1;
+              stats.cerrados += 1; // ✅ Se suma el cierre a este operador
             }
           }
         }
       });
 
-      // Ordenar por total de tickets descendente
-      const ticketsPorOperador = Array.from(ticketsPorOperadorMap.values()).sort((a, b) => b.total - a.total); 
+      // ============================================
+      // 7. ORDENAMIENTO Y MÉTRICAS GLOBALES
+      // ============================================
+      const ticketsPorOperador = Array.from(ticketsPorOperadorMap.values())
+        .sort((a, b) => b.total - a.total);
+      
       const operadoresUnicos = ticketsPorOperador.length || 1;
-      const promedioPorOperador = todosLosTickets.length > 0 ? Math.round((todosLosTickets.length / operadoresUnicos) * 100) / 100 : 0;
+      const promedioPorOperador = todosLosTickets.length > 0 
+        ? Math.round((todosLosTickets.length / operadoresUnicos) * 100) / 100 
+        : 0;
 
-      // 4.  CÁLCULO DE TOTALES Y POR TURNO (NUEVO)
-      const totalTicketsCerrados = todosLosTickets.filter(t => t.status === TICKET_STATUS.CERRADO).length;
-      const totalTicketsActivos = todosLosTickets.filter(t => t.status !== TICKET_STATUS.CERRADO).length;
+      const totalTicketsCerrados = todosLosTickets.filter(
+        t => t.status === TICKET_STATUS.CERRADO || t.status === 'CERRADO'
+      ).length;
+      const totalTicketsActivos = todosLosTickets.filter(
+        t => t.status !== TICKET_STATUS.CERRADO && t.status !== 'CERRADO'
+      ).length;
       const totalTicketsGeneral = todosLosTickets.length;
 
       const ticketsDia = todosLosTickets.filter(t => {
@@ -593,13 +634,26 @@ const recibidosNoche = todosLosTickets.filter(t => {
         tasaRotacionNocturna: `${tasaRotacionNocturna}%`
       });
 
-      // 5. Detalle para exportación
-       const ticketsDetalle = todosLosTickets.map(t => {
+      // ============================================
+      // 8. DETALLE PARA EXPORTACIÓN
+      // ============================================
+      const ticketsDetalle = todosLosTickets.map(t => {
         const respId = String((t as any).operatorResponsable || (t as any).operador || '').trim();
         const asigId = String((t as any).operatorAsignado || '').trim();
+        const closerId = String((t as any).cerradoPor || '').trim();
         
-        const opRespName = operadorMap.get(respId) || (respId.length > 3 && !/^[0-9a-fA-F]{24}$/.test(respId) ? respId : (respId ? `ID: ${respId}` : 'N/A'));
-        const opAsigName = operadorMap.get(asigId) || (asigId.length > 3 && !/^[0-9a-fA-F]{24}$/.test(asigId) ? asigId : (asigId ? `ID: ${asigId}` : 'N/A'));
+        const opRespName = operadorMap.get(respId) || 
+          (respId.length > 3 && !/^[0-9a-fA-F]{24}$/.test(respId) 
+            ? respId 
+            : (respId ? `ID: ${respId}` : 'N/A'));
+        const opAsigName = operadorMap.get(asigId) || 
+          (asigId.length > 3 && !/^[0-9a-fA-F]{24}$/.test(asigId) 
+            ? asigId 
+            : (asigId ? `ID: ${asigId}` : 'N/A'));
+        const opCierreName = operadorMap.get(closerId) || 
+          (closerId.length > 3 && !/^[0-9a-fA-F]{24}$/.test(closerId) 
+            ? closerId 
+            : (closerId ? `ID: ${closerId}` : 'N/A'));
         
         const fechaCierre = new Date((t as any).closedAt || t.updatedAt || t.createdAt);
         const turno = this.esTurnoDiurno(fechaCierre) ? 'Diurno (7am-7pm)' : 'Nocturno (7pm-7am)';
@@ -608,7 +662,9 @@ const recibidosNoche = todosLosTickets.filter(t => {
 
         return {
           caseNumber: t.caseNumber || (t as any).numeroTicket || '',
-          tipoIncidencia: Array.isArray((t as any).incidentType) ? (t as any).incidentType[0] : ((t as any).incidentType || ''),
+          tipoIncidencia: Array.isArray((t as any).incidentType) 
+            ? (t as any).incidentType[0] 
+            : ((t as any).incidentType || ''),
           networkCategory: t.networkCategory || '',
           tipoCliente: t.tipoCliente || '',
           status: t.status || 'N/A',
@@ -616,18 +672,37 @@ const recibidosNoche = todosLosTickets.filter(t => {
           horaCierre: (t as any).horaCierreFalla || (t as any).closedAt || t.updatedAt,
           duracion: t.mttrTotal ? `${horas}h ${mins}m` : '0h 0m',
           operadorResponsable: opRespName,
-          operadorAsignado: opAsigName, 
+          operadorAsignado: opAsigName,
+          operadorCierre: opCierreName, // ✅ NUEVO: Quién cerró el ticket
           turno: turno,
         };
       });
 
- return {
+      // ============================================
+      // 9. RETORNO FINAL
+      // ============================================
+      return {
         cards: [
-          { title: 'Tasa rotación diurna', value: `${tasaRotacionDiurna}%`, subtitle: `Turno 7am-7pm (total ${recibidosDia.length} tickets)`, color: '#42f5a8' },
-          { title: 'Tasa rotación nocturna', value: `${tasaRotacionNocturna}%`, subtitle: `Turno 7pm-7am (total ${recibidosNoche.length} tickets)`, color: '#4287f5' },
-          { title: 'Eficiencia de cierre', value: `${eficienciaCierre}%`, subtitle: `Total (${totalCerradosTurno} de ${totalRecibidosTurno} tickets)`, color: '#42f5d4' },
+          { 
+            title: 'Tasa rotación diurna', 
+            value: `${tasaRotacionDiurna}%`, 
+            subtitle: `Turno 7am-7pm (total ${recibidosDia.length} tickets)`, 
+            color: '#42f5a8' 
+          },
+          { 
+            title: 'Tasa rotación nocturna', 
+            value: `${tasaRotacionNocturna}%`, 
+            subtitle: `Turno 7pm-7am (total ${recibidosNoche.length} tickets)`, 
+            color: '#4287f5' 
+          },
+          { 
+            title: 'Eficiencia de cierre', 
+            value: `${eficienciaCierre}%`, 
+            subtitle: `Total (${totalCerradosTurno} de ${totalRecibidosTurno} tickets)`, 
+            color: '#42f5d4' 
+          },
         ],
-        ticketsPorOperador, // ✅ Ahora contiene { name, total, comoResponsable, comoAsignado }
+        ticketsPorOperador, // ✅ Contiene: { name, total, comoResponsable, comoAsignado, cerrados }
         promedioPorOperador,
         cantidadOperadores: operadoresUnicos,
         ticketsDetalle,
@@ -641,7 +716,7 @@ const recibidosNoche = todosLosTickets.filter(t => {
         cerradosDia: cerradosDia.length,
         cerradosNoche: cerradosNoche.length,
       };
-        } catch (error) {
+    } catch (error) {
       console.error('❌ [GrupoC] ERROR CRÍTICO:', error);
       throw error;
     }

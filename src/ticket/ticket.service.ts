@@ -344,18 +344,18 @@ export class TicketService {
     }
 
 
- if (filters.fechaInicioFalla?.trim()) {
+    if (filters.fechaInicioFalla?.trim()) {
       const fechaStr = filters.fechaInicioFalla.trim();
       const partes = fechaStr.split(/[-/]/);
       if (partes.length === 3) {
         let y: number, m: number, d: number;
         if (partes[0].length === 4) [y, m, d] = partes.map(Number);   // YYYY-MM-DD
-        else [d, m, y] = partes.map(Number);                            // DD-MM-YYYY
+        else[d, m, y] = partes.map(Number);                            // DD-MM-YYYY
 
         const isoDay = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
         // Rango en UTC equivalente a 00:00–23:59 de Venezuela (UTC-4)
         const dayStart = new Date(Date.UTC(y, m - 1, d, 4, 0, 0, 0));
-        const dayEnd   = new Date(Date.UTC(y, m - 1, d, 27, 59, 59, 999));
+        const dayEnd = new Date(Date.UTC(y, m - 1, d, 27, 59, 59, 999));
         const range = { $gte: dayStart, $lte: dayEnd };
 
         andConditions.push({
@@ -468,16 +468,48 @@ export class TicketService {
       Object.entries(updateTicketDto).filter(([, value]) => value !== undefined)
     );
 
-    // ✅ Normalizar tipoCliente a array
+    //  Normalizar tipoCliente a array
     if (updateData.tipoCliente !== undefined) {
       const incidentType = updateData.incidentType || oldTicket.incidentType;
       updateData.tipoCliente = this.normalizeTipoCliente(updateData.tipoCliente as any, incidentType);
     }
 
+    const oldAsignado = String(oldTicket.operatorAsignado || '').trim();
+    const newAsignado = String(updateData.operatorAsignado || '').trim();
+    const asignacionCambio = newAsignado && newAsignado !== oldAsignado;
+
     updateData.updatedAt = new Date();
 
     const result = await this.ticketRepository.updateOne({ _id: objectId }, { $set: updateData });
     if (result.matchedCount === 0) throw new NotFoundException(`Ticket con ID ${id} no encontrado`);
+
+       // Si cambió la asignación, enviar NOTIFICACIÓN GENERAL a todos los operadores activos
+    if (asignacionCambio) {
+      try {
+        const updatedTicket = await this.findTicketById(id);
+        
+        const userIdQuienAsigna = 
+          (req as any)?.user?._id?.toString() || 
+          (req as any)?.user?.id?.toString() || 
+          'SISTEMA';
+
+        //  NOTIFICACIÓN GENERAL para todos los operadores activos
+        await this.notificationsService.notifyActiveUsers({
+          title: '🔄 Cambio de asignación',
+          message: `El ticket ${updatedTicket.caseNumber} ha sido reasignado.`,
+          type: 'ticket_assignment',
+          ticketId: updatedTicket._id?.toString() || String(updatedTicket._id),
+          ticketNumber: updatedTicket.caseNumber,
+        });
+        
+        this.logger.log(
+          `🔔 Notificación general de reasignación enviada para ticket ${oldTicket.caseNumber}`
+        );
+      } catch (error) {
+        this.logger.error(`❌ Error enviando notificación de asignación:`, error);
+        // No lanzamos el error para no romper el flujo de actualización
+      }
+    }
 
     return this.findTicketById(id);
   }
@@ -540,7 +572,7 @@ export class TicketService {
       description: finalDescription,
       descripcion: finalDescription,
       updatedAt: new Date(),
-      cerradoPor: userId, 
+      cerradoPor: userId,
     };
 
     if (updateDto) {

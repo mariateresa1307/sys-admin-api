@@ -263,6 +263,12 @@ export class AuditService {
       UPDATE: 'FFFFF3CD',       // Amarillo suave
       DELETE: 'FFF5C6CB',       // Rojo suave
       EXPORT: 'FFD1F2EB',       // Turquesa suave
+      CIERRE_TICKET: 'FFE0F2F1',   // Verde menta suave
+      REAPERTURA_TICKET: 'FFFDEBD0', // Amarillo pastel
+      CAMBIO_CONTRASEÑA: 'FFE8F5E9', // Verde muy suave  
+      INTENTO_CAMBIO_CONTRASEÑA_FALLIDO: 'FFFDEBD0', // Amarillo pastel
+      
+
     };
 
     // ✅ 4. DATOS DE LA TABLA
