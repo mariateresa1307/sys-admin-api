@@ -496,7 +496,6 @@ export class TicketService {
       throw new NotFoundException(`Ticket con ID ${id} no encontrado`);
     }
 
-
     const horaCierre = new Date();
 
     const formatDate = (dateVal: any) => {
@@ -532,6 +531,8 @@ export class TicketService {
       );
     }
 
+    const userId = (req as any)?.user?._id?.toString() || (req as any)?.user?.id?.toString() || 'SYSTEM';
+
     const updateData: any = {
       status: TICKET_STATUS.CERRADO,
       horaCierreFalla: horaCierre,
@@ -539,7 +540,9 @@ export class TicketService {
       description: finalDescription,
       descripcion: finalDescription,
       updatedAt: new Date(),
+      cerradoPor: userId, 
     };
+
     if (updateDto) {
       if (updateDto.escaladoPor) updateData.escaladoPor = updateDto.escaladoPor;
       if (updateDto.imputable) updateData.imputable = updateDto.imputable;
@@ -549,8 +552,6 @@ export class TicketService {
       { _id: objectId },
       { $set: updateData },
     );
-
-    await this.ticketRepository.updateOne({ _id: objectId }, { $set: updateData });
 
     if (req) {
       const userData = (req as any).user;

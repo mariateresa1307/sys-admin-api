@@ -29,7 +29,7 @@ export class Ticket {
   description?: string;
 
   @Column({ default: TICKET_STATUS.EN_GESTION })
-  status: string;
+  status?: string;
 
   @Column()
   subcategoria!: string;
@@ -114,6 +114,9 @@ export class Ticket {
 
   @Column({ nullable: true })
   operador?: string;
+
+  @Column({ nullable: true })
+  cerradoPor?: string; 
 
   @Column({ nullable: true })
   severidad?: string;

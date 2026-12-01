@@ -506,6 +506,7 @@ const recibidosNoche = todosLosTickets.filter(t => {
         total: number;
         comoResponsable: number;
         comoAsignado: number;
+        cerrados: number;
       }
       // 3. Conteo por operador
          const ticketsPorOperadorMap = new Map<string, OperadorStats>();
@@ -519,16 +520,17 @@ const recibidosNoche = todosLosTickets.filter(t => {
         }
 
         if (!ticketsPorOperadorMap.has(opName)) {
-          ticketsPorOperadorMap.set(opName, { name: opName, cantidad: 0, total: 0, comoResponsable: 0, comoAsignado: 0 });
+          ticketsPorOperadorMap.set(opName, { name: opName, cantidad: 0, total: 0, comoResponsable: 0, comoAsignado: 0, cerrados: 0 });
         }
         return ticketsPorOperadorMap.get(opName)!;
       };
       
-      todosLosTickets.forEach(t => {
+           todosLosTickets.forEach(t => {
         const respId = String((t as any).operatorResponsable || (t as any).operador || '').trim();
         const asigId = String((t as any).operatorAsignado || '').trim();
+        const isCerrado = (t.status === TICKET_STATUS.CERRADO || t.status === 'CERRADO');
 
-        // Si es responsable, suma a su total y a su columna de responsable
+        // 1. Conteo por Responsabilidad (se mantiene igual)
         if (respId) {
           const stats = getOrCreateStats(respId);
           if (stats) {
@@ -538,13 +540,25 @@ const recibidosNoche = todosLosTickets.filter(t => {
           }
         }
 
-        // Si está asignado (y es una persona distinta al responsable para no duplicar el total del mismo usuario en el mismo ticket)
+        // 2. Conteo por Asignación (si es distinto al responsable, para no duplicar total)
         if (asigId && asigId !== respId) {
           const stats = getOrCreateStats(asigId);
           if (stats) {
             stats.cantidad += 1;
             stats.total += 1;
             stats.comoAsignado += 1;
+          }
+        }
+
+        // 3.  Conteo de CIERRE (se suma al operador que realmente ejecutó el cierre)
+       if (isCerrado) {
+          const closerId = String((t as any).cerradoPor || '').trim();
+          
+          if (closerId && closerId !== 'SYSTEM') {
+            const stats = getOrCreateStats(closerId);
+            if (stats) {
+              stats.cerrados += 1;
+            }
           }
         }
       });
