@@ -1,16 +1,17 @@
-import {  Controller,  Get,  Post,  Body,  Patch,  Param,  Delete, UseGuards, Put, Query, Req, HttpCode, HttpStatus} from '@nestjs/common';
+import {  Controller,  Get,  Post,  Body,  Patch,  Param,  Delete, UseGuards, Put, Query, Req, HttpCode, HttpStatus,UseInterceptors} from '@nestjs/common';
 import type { Request } from 'express';
 import { UsersService } from './users.service';
 import { UserResponseDto } from './dto/user-response.dto';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-
+import { AuditInterceptor } from '../audit/interceptors/audit.interceptor';
 
 
 
 @Controller('user')
 @UseGuards(JwtAuthGuard) 
+@UseInterceptors(AuditInterceptor)  
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 

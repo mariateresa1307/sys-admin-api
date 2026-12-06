@@ -25,7 +25,17 @@ import { Notification } from './notifications/entities/notification.entity';
 
 @Module({
   imports: [
-    JwtModule,
+
+      ConfigModule.forRoot({
+      isGlobal: true,
+      envFilePath: '.env',
+    }),
+    JwtModule.register({
+      global: true,  // ← Hace JwtService disponible en TODOS los módulos
+      secret: process.env.JWT_SECRET || 'default-secret',
+      signOptions: { expiresIn: '24h' },
+    }),
+    
     ScheduleModule.forRoot(), 
     ConfigModule.forRoot({
       isGlobal: true,

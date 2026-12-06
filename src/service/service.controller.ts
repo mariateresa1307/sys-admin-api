@@ -1,11 +1,13 @@
-import { Controller, Post, Get, Body, Param, Query, Put, UseGuards, Delete, Req } from '@nestjs/common';
+import { Controller, Post, Get, Body, Param, Query, Put, UseGuards, Delete, Req,UseInterceptors } from '@nestjs/common';
 import { ServiceService } from './service.service';
 import {  ServiceDto } from './dto/service.dto';
 import { ObjectId } from 'mongodb';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { AuditInterceptor } from 'src/audit/interceptors/audit.interceptor';
 
 @Controller('services')
 @UseGuards(JwtAuthGuard)
+@UseInterceptors(AuditInterceptor)
 export class ServiceController {
   constructor(private readonly serviceService: ServiceService) { }
 
@@ -101,7 +103,19 @@ export class ServiceController {
     @Param('id') id: string,
     @Body() updateServiceDto: any,
     @Req() req: any
-  ) {
+  )  {
+    try {
+      const oldService = await this.serviceService.findServiceById(new ObjectId(id));
+      (req as any).oldValue = oldService;
+    } catch (error) {
+      let errorMessage = '';
+      if (error && typeof error === 'object' && 'message' in error) {
+        errorMessage = (error as any).message;
+      } else {
+        errorMessage = String(error);
+      }
+      console.warn('⚠️ [ServiceController] No se pudo obtener oldValue:', errorMessage);
+    }
     return await this.serviceService.updateService(id, updateServiceDto, req);
   }
 
@@ -110,9 +124,20 @@ export class ServiceController {
     return await this.serviceService.findServiceById(new ObjectId(id));
   }
 
-  @Delete(':id')
-  async remove(@Param('id') id: string, @Req() req: Request) {
-    console.log('️ [BACKEND] Eliminando service con ID:', id);
+   @Delete(':id')
+  async remove(@Param('id') id: string, @Req() req: any) {
+    try {
+      const oldService = await this.serviceService.findServiceById(new ObjectId(id));
+      (req as any).oldValue = oldService;
+    } catch (error) {
+      let errorMessage = '';
+      if (error && typeof error === 'object' && 'message' in error) {
+        errorMessage = (error as any).message;
+      } else {
+        errorMessage = String(error);
+      }
+      console.warn('⚠️ [ServiceController] No se pudo obtener oldValue:', errorMessage);
+    }
     return await this.serviceService.removeService(id, req);
   }
 }

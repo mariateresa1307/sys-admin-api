@@ -1,0 +1,17 @@
+# This is an example configuration file
+# To learn more, see the full config.yaml reference: https://docs.continue.dev/reference
+
+name: Example Config
+version: 1.0.0
+schema: v1
+
+# Define which models can be used
+# https://docs.continue.dev/customization/models
+models:
+  - name: Qwen
+    provider: openai
+    model: unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:UD-TQ1_0
+    apiKey: sk-unsloth-20324d560c97003911a611dd4e16d4b7
+    apiBase: http://192.168.0.122:8888/v1
+  
+  

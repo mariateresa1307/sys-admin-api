@@ -75,16 +75,7 @@ export class AuthService {
       expiresIn: '24h',
     });
 
-    await this.createAuditLog({
-      userId: user._id,
-      userEmail: user.email,
-      action: AuditAction.LOGIN,
-      ipAddress,
-      userAgent,
-      details: 'Login exitoso',
-      moduleId: AUDIT_MODULES.AUTH,
-      
-    });
+   
     try {
       const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
       const criticalTickets = await this.ticketService.findDelayedTickets(oneHourAgo);

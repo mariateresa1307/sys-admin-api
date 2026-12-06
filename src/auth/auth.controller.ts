@@ -1,4 +1,4 @@
-import {  Controller, Post, Body, Headers, Request, HttpCode, HttpStatus, UseGuards} from '@nestjs/common';
+import {  Controller, Post, Body, Headers, Request, HttpCode, HttpStatus, UseGuards, UseInterceptors} from '@nestjs/common';
 import type { Request as ExpressRequest } from 'express';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
@@ -8,6 +8,7 @@ import { JwtAuthGuard } from './guards/jwt-auth.guard';
 
 
 @Controller('auth')
+@UseInterceptors(AuditInterceptor)
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
@@ -29,22 +30,9 @@ export class AuthController {
 
     @Post('logout')
   @UseGuards(JwtAuthGuard)
-  @UseInterceptors(AuditInterceptor)
   async logout(@Request() req: ExpressRequest) {
+   
     return { message: 'Logout exitoso' };
-  
-}
+  }
 }
 
-function UseInterceptors(interceptor: typeof AuditInterceptor) {
-  return (
-    target: AuthController,
-    propertyKey: "logout",
-    descriptor: TypedPropertyDescriptor<(req: any) => Promise<{ message: string; }>>
-  ) => {
-    if (descriptor?.value) {
-      (descriptor.value as any).__interceptor = interceptor;
-    }
-    return descriptor;
-  };
-}

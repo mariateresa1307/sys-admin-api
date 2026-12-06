@@ -3,11 +3,11 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { Miscellaneous } from './entities/miscellaneous.entity';
 import { MiscellaneousService } from './miscellaneous.service';
 import { MiscellaneousController } from './miscellaneous.controller';
-import { AuditModule } from '../audit/audit.module';
+import { AuthModule } from '../auth/auth.module'; 
 
 @Module({
   imports: [TypeOrmModule.forFeature([Miscellaneous]),
-  AuditModule],
+  AuthModule],
   controllers: [MiscellaneousController],
   providers: [MiscellaneousService],
   exports: [MiscellaneousService],

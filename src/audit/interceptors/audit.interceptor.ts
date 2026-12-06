@@ -22,7 +22,18 @@ export class AuditInterceptor implements NestInterceptor {
     const controller = context.getClass().name;
     const handler = context.getHandler().name;
 
-    if (controller === 'UserSessionsController' || controller === 'NotificationsController' || url.startsWith('/notifications')) {
+// ✅ LOGS DE DEPURACIÓN (eliminar después)
+  console.log('🔍 [INTERCEPTOR] Controller:', controller);
+  console.log('🔍 [INTERCEPTOR] Handler:', handler);
+  console.log('🔍 [INTERCEPTOR] URL:', url);
+  console.log('🔍 [INTERCEPTOR] Method:', method);
+
+   if (
+      controller === 'UserSessionsController' ||
+      controller === 'NotificationsController' ||
+      controller === 'AuditController' || 
+      url.startsWith('/notifications')
+    ) {
       return next.handle();
     }
     const module = this.extractModule(controller);
@@ -41,11 +52,9 @@ export class AuditInterceptor implements NestInterceptor {
     if ((isLogin || isLogout || isPasswordChange) && !userEmail) {
       userEmail = body?.email;
     }
-    if ((isLogin || isLogout) && !userEmail) {
-      userEmail = body?.email;
-    }
 
-    if (!userEmail || !userId) {
+     if (isLogout && (!userEmail || !userId)) {
+      console.log('🔍 [AuditInterceptor] Intentando extraer usuario del token para logout...');
       try {
         const authHeader = headers.authorization;
         if (authHeader && authHeader.startsWith('Bearer ')) {
@@ -53,11 +62,24 @@ export class AuditInterceptor implements NestInterceptor {
           const payload = this.jwtService.verify(token);
           if (!userEmail) userEmail = payload.email;
           if (!userId) userId = payload.sub || payload._id;
+          console.log('✅ [AuditInterceptor] Usuario extraído del token:', { userEmail, userId });
+        } else {
+          console.warn('⚠️ [AuditInterceptor] No hay header Authorization en logout');
         }
       } catch (error: unknown) {
         const message = error instanceof Error ? error.message : 'Unknown error';
-        console.warn('⚠️ [AuditInterceptor] Error extrayendo del token:', message);
+        console.warn('⚠️ [AuditInterceptor] Error extrayendo usuario del token en logout:', message);
       }
+    }
+
+      if (isLogout) {
+      console.log('🔍 [AuditInterceptor] Logout detectado:', {
+        userEmail,
+        userId,
+        user: user ? '✅ presente' : '❌ ausente',
+        handler,
+        url,
+      });
     }
 
     return next.handle().pipe(
@@ -68,14 +90,17 @@ export class AuditInterceptor implements NestInterceptor {
           if (isLogout) action = AuditAction.LOGOUT;
           else if (isLogin) action = AuditAction.LOGIN;
           else if (isPasswordChange) action = AuditAction.CAMBIO_CONTRASEÑA;
-          else if (isTicketClose) action = AuditAction.CIERRE_TICKET;      
+          else if (isTicketClose) action = AuditAction.CIERRE_TICKET;
           else if (isTicketReopen) action = AuditAction.REAPERTURA_TICKET;
           else if (method === 'POST') action = AuditAction.CREATE;
           else if (isUpdate) action = AuditAction.UPDATE;
           else if (method === 'DELETE') action = AuditAction.DELETE;
 
           if (action && (user || isLogout || isLogin || isPasswordChange)) {
-            const oldValue = (isUpdate || isDelete) ? (request as any).oldValue : undefined;
+            const oldValue = (isUpdate || isDelete || isTicketClose || isTicketReopen) 
+              ? (request as any).oldValue 
+              : undefined;
+
             let detailsMessage = '';
             let recordIdToSave = params?.id;
 
@@ -85,6 +110,14 @@ export class AuditInterceptor implements NestInterceptor {
               detailsMessage = `Login de usuario ${userEmail || 'desconocido'}`;
             } else if (isPasswordChange) {
               detailsMessage = `Cambio de contraseña para usuario ${userEmail || 'desconocido'}`;
+            }else if (isTicketClose && oldValue) {
+              const caseNum = oldValue.caseNumber || 'S/N';
+              detailsMessage = `Cierre de Ticket: ${caseNum}`;
+              recordIdToSave = caseNum;
+            } else if (isTicketReopen && oldValue) {
+              const caseNum = oldValue.caseNumber || 'S/N';
+              detailsMessage = `Reapertura de Ticket: ${caseNum}`;
+              recordIdToSave = caseNum;
             } else if (isTicketClose && oldValue) {
               const caseNum = oldValue.caseNumber || 'S/N';
               detailsMessage = `Cierre de Ticket: ${caseNum}`;
@@ -94,37 +127,37 @@ export class AuditInterceptor implements NestInterceptor {
               detailsMessage = `Reapertura de Ticket: ${caseNum}`;
               recordIdToSave = caseNum;
             } else if (isUpdate && (module === 'TICKET' || module === 'TICKETS') && oldValue) {
-
               const caseNum = oldValue.caseNumber || 'S/N';
               const newSubj = body?.subject || oldValue.subject || 'Sin asunto';
-
               detailsMessage = `Actualización en Ticket: ${caseNum} - ${newSubj}`;
               recordIdToSave = caseNum;
-
-
             } else if (isUpdate && (module === 'USER' || module === 'USERS') && oldValue) {
-
               const email = oldValue.email || 'S/N';
               const name = `${oldValue.primerNombre || ''} ${oldValue.primerApellido || ''}`.trim() || 'Sin nombre';
-
               detailsMessage = `Actualización en USUARIO: ${email} - ${name}`;
-
             } else if (isUpdate && module === 'MISCELLANEOUS' && oldValue) {
-
               const cat = oldValue.categoria || 'S/N';
               const val = oldValue.valor || 'Sin valor';
-
               detailsMessage = `Actualización en MISCELLANEOUS: ${cat} - ${val}`;
-
             } else if (isUpdate && (module === 'SERVICE' || module === 'SERVICES') && oldValue) {
-
               const name = oldValue.name || oldValue.id_circuito || 'S/N';
               detailsMessage = `Actualización en SERVICIO: ${name}`;
             } else if (isDelete && oldValue) {
               const val = oldValue.valor || oldValue.name || oldValue.email || oldValue.subject || 'Registro';
               detailsMessage = `Eliminación en ${module}: ${val}`;
-            } else {
-              detailsMessage = `${action} en ${module}${params?.id ? ` (ID: ${params.id})` : ''}`;
+            } else if (action === AuditAction.CREATE && (module === 'TICKET' || module === 'TICKETS') && response) {
+              const caseNum = response?.caseNumber || body?.caseNumber || 'S/N';
+              const subject = response?.subject || body?.subject || 'Sin asunto';
+              detailsMessage = `Creación de Ticket: ${caseNum} - ${subject}`;
+              recordIdToSave = caseNum;
+            }else if (action === AuditAction.CREATE && (module === 'SERVICE' || module === 'SERVICES') && response) {
+              const name = response?.name || body?.name || response?.id_circuito || body?.id_circuito || 'S/N';
+              detailsMessage = `Creación de Servicio: ${name}`;
+            }else if (action === AuditAction.CREATE && (module === 'USER' || module === 'USERS') && response) {
+              const email = response?.email || body?.email || 'S/N';
+              const name = `${response?.primerNombre || body?.primerNombre || ''} ${response?.primerApellido || body?.primerApellido || ''}`.trim() || 'Sin nombre';
+              detailsMessage = `Creación de Usuario: ${email} - ${name}`;
+            } else {detailsMessage = `${action} en ${module}${params?.id ? ` (ID: ${params.id})` : ''}`;
             }
 
             const auditData = {

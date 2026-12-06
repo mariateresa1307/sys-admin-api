@@ -1,16 +1,18 @@
-import { Controller, Get, Post, Body, Param, Delete, Query, UseGuards, Put, Req } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Delete, Query, UseGuards, Put, Req ,UseInterceptors} from '@nestjs/common';
 import type { Request } from 'express';
 import { MiscellaneousService } from './miscellaneous.service';
 import { CreateMiscellaneousDto } from './dto/create-miscellaneous.dto';
 import { UpdateMiscellaneousDto } from './dto/update-miscellaneous.dto';
 import { CategoryFilterDto } from './dto/categoryFilter.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { AuditInterceptor } from '../audit/interceptors/audit.interceptor';
 
 @Controller('miscellaneous')
 @UseGuards(JwtAuthGuard)
+@UseInterceptors(AuditInterceptor)  
 export class MiscellaneousController {
   constructor(private readonly miscellaneousService: MiscellaneousService) {}
-
+ 
   @Post()
   create(@Body() createDto: CreateMiscellaneousDto) {
     console.log('📥 [CONTROLLER] Datos recibidos:', createDto);

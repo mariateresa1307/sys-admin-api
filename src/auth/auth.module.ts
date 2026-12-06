@@ -3,7 +3,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { PassportModule } from '@nestjs/passport';
-import { APP_GUARD } from '@nestjs/core'; 
+import { APP_GUARD } from '@nestjs/core';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { AuditLog } from './entities/audit-log.entity';
@@ -25,22 +25,23 @@ import { NotificationsModule } from '../notifications/notifications.module';
       imports: [ConfigModule],
       useFactory: async (configService: ConfigService) => ({
         secret: configService.get<string>('JWT_SECRET') || 'default-secret',
-        signOptions: {
-          expiresIn: '24h',
-        },
+        signOptions: { expiresIn: '24h' },
       }),
       inject: [ConfigService],
     }),
   ],
   controllers: [AuthController],
   providers: [
-    AuthService, 
+    AuthService,
     JwtStrategy,
-  {
-      provide: APP_GUARD, 
+    {
+      provide: APP_GUARD,
       useClass: RolesGuard,
     },
   ],
-  exports: [AuthService],
+  exports: [
+    AuthService,
+      JwtModule,  
+  ],
 })
-export class AuthModule {}
+export class AuthModule { }

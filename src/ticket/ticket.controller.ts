@@ -1,18 +1,4 @@
-import {
-  Body, 
-  Controller, 
-  Get, 
-  Param, 
-  Post, 
-  Patch, 
-  Put, 
-  Query, 
-  UsePipes, 
-  ValidationPipe, 
-  UseGuards, 
-  Req, 
-  UseInterceptors 
-} from '@nestjs/common';
+import { Body, Controller, Get,Param,  Post,  Patch,  Put,  Query,  UsePipes, ValidationPipe, UseGuards, Req,  UseInterceptors } from '@nestjs/common';
 import type { Request } from 'express';
 import { TicketService } from './ticket.service';
 import { TicketDto } from './dto/create-ticket.dto';
@@ -29,6 +15,7 @@ import { AuditInterceptor } from 'src/audit/interceptors/audit.interceptor';
   }),
 )
 @UseGuards(JwtAuthGuard)
+@UseInterceptors(AuditInterceptor) 
 export class TicketController {
   constructor(private readonly ticketService: TicketService) { }
 
@@ -101,7 +88,7 @@ export class TicketController {
   }
 
   @Put(':id')
-  @UseInterceptors(AuditInterceptor) 
+
   async update(
     @Param('id') id: string,
     @Body() updateTicketDto: UpdateTicketDto,
@@ -117,7 +104,7 @@ export class TicketController {
   }
 
   @Put(':id/close')
-    @UseInterceptors(AuditInterceptor) 
+    
   async closeTicket(
     @Param('id') id: string,
     @Req() req: Request,
@@ -131,7 +118,7 @@ export class TicketController {
   }
 
   @Put(':id/reopen')
-   @UseInterceptors(AuditInterceptor)
+
   async reopenTicket(
     @Param('id') id: string,
     @Req() req: Request,
