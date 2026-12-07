@@ -38,6 +38,7 @@ export class TicketController {
     @Query('tipoCliente') tipoCliente?: string,
     @Query('incidentType') incidentType?: string,
     @Query('fechaInicioFalla') fechaInicioFalla?: string,
+    @Query('ttZoho') ttZoho?: string,  
   ) {
     const pageNumber = Number(page) || 1;
     const limitNumber = Number(limit) || 10;
@@ -50,6 +51,7 @@ export class TicketController {
       tipoCliente,
       incidentType,
        fechaInicioFalla, 
+      ttZoho,
     });
   }
 

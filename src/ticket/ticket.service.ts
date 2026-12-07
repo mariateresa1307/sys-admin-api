@@ -115,6 +115,7 @@ export class TicketService {
       tipoCliente?: string;
       incidentType?: string;
       fechaInicioFalla?: string;
+      ttZoho?: string;
     } = {},
   ) {
     console.log('🔍 [findAllPaginated] Filtros recibidos:', filters);
@@ -275,6 +276,7 @@ export class TicketService {
     tipoCliente?: string;
     incidentType?: string;
     fechaInicioFalla?: string;
+    ttZoho?: string;
   }) {
     const andConditions: any[] = [];
 
@@ -342,8 +344,12 @@ export class TicketService {
     if (filters.incidentType?.trim()) {
       andConditions.push({ incidentType: { $regex: filters.incidentType.trim(), $options: 'i' } });
     }
-
-
+if (filters.ttZoho?.trim()) {
+  const raw = filters.ttZoho.trim();
+  const normalized = raw.startsWith('#') ? raw : `#${raw}`;
+  const escaped = normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  andConditions.push({ ttZoho: { $regex: escaped, $options: 'i' } });
+}
     if (filters.fechaInicioFalla?.trim()) {
       const fechaStr = filters.fechaInicioFalla.trim();
       const partes = fechaStr.split(/[-/]/);
