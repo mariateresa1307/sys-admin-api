@@ -6,8 +6,8 @@ export class Notification {
   @ObjectIdColumn()
   _id!: ObjectId;
 
- @Column({ type: 'string' }) 
-  userId!: string; 
+  @Column({ type: 'string' })
+  userId!: string;
 
   @Column({ nullable: true })
   title?: string;
@@ -16,13 +16,16 @@ export class Notification {
   message?: string;
 
   @Column({ nullable: true })
-  type?: string; 
+  type?: string;
 
   @Column({ nullable: true })
   ticketId?: string;
 
   @Column({ nullable: true })
-ticketNumbers?: string[];
+  ticketNumbers?: string[];
+
+  @Column({ nullable: true })
+  ticketNumber?: string;
 
   @Column({ type: 'boolean', default: false })
   read?: boolean;

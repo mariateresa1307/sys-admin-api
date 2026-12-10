@@ -19,13 +19,12 @@ export class AuditService {
     try {
       return new ObjectId(id);
     } catch {
-      return null; // Si no es un ObjectId válido de 24 caracteres, lo guarda como null
+      return null;
     }
   }
 
   async createLog(dto: CreateAuditLogDto): Promise<AuditLog> {
     const auditLogData: any = {
-      // ✅ USAR LA FUNCIÓN SEGURA AQUÍ
       userId: this.safeObjectId(dto.userId),
       userEmail: dto.userEmail || null,
       action: dto.tipoAccion || dto.action,
@@ -35,7 +34,7 @@ export class AuditService {
       ipAddress: dto.ipAddress,
       macAddress: dto.macAddress,
       sourceApplication: dto.sourceApplication,
-      recordId: this.safeObjectId(dto.recordId), // ✅ TAMBIÉN PROTEGIDO
+      recordId: dto.recordId ? String(dto.recordId) : null,
       eventDate: dto.fecha ? new Date(dto.fecha) : new Date(),
       details: dto.details,
       userAgent: (dto as any).userAgent,
@@ -46,40 +45,53 @@ export class AuditService {
   }
 
   private buildQuery(filterDto: AuditFilterDto): any {
-    const query: any = {};
+    const andConditions: any[] = [];
 
-    // ✅ PROTEGIDO CONTRA IDs INVÁLIDOS EN FILTROS
     if (filterDto.userId) {
-      query.userId = this.safeObjectId(filterDto.userId);
+      andConditions.push({ userId: this.safeObjectId(filterDto.userId) });
     }
-    if (filterDto.action) query.action = filterDto.action;
-    if (filterDto.moduleId) query.moduleId = filterDto.moduleId;
+    if (filterDto.action) {
+      andConditions.push({ action: filterDto.action });
+    }
+    if (filterDto.moduleId) {
+      andConditions.push({ moduleId: filterDto.moduleId });
+    }
 
+    // Buscar por ticket en el campo details
+    if (filterDto.ticket?.trim()) {
+      const ticketSearch = filterDto.ticket.trim();
+      andConditions.push({
+        details: { $regex: ticketSearch, $options: 'i' },
+      });
+    }
+
+    // Filtro de fechas
     if (filterDto.startDate || filterDto.endDate) {
-      const dateConditions: any[] = [];
-      
       const eventDateCondition: any = {};
-      if (filterDto.startDate) eventDateCondition.$gte = new Date(filterDto.startDate);
+      const createdAtCondition: any = {};
+
+      if (filterDto.startDate) {
+        eventDateCondition.$gte = new Date(filterDto.startDate);
+        createdAtCondition.$gte = new Date(filterDto.startDate);
+      }
       if (filterDto.endDate) {
         const end = new Date(filterDto.endDate);
         end.setHours(23, 59, 59, 999);
         eventDateCondition.$lte = end;
-      }
-      dateConditions.push({ eventDate: eventDateCondition });
-
-      const createdAtCondition: any = {};
-      if (filterDto.startDate) createdAtCondition.$gte = new Date(filterDto.startDate);
-      if (filterDto.endDate) {
-        const end = new Date(filterDto.endDate);
-        end.setHours(23, 59, 59, 999);
         createdAtCondition.$lte = end;
       }
-      dateConditions.push({ createdAt: createdAtCondition });
 
-      query.$or = dateConditions;
+      andConditions.push({
+        $or: [
+          { eventDate: eventDateCondition },
+          { createdAt: createdAtCondition },
+        ],
+      });
     }
-    
-    return query;
+
+    if (andConditions.length === 0) return {};
+    if (andConditions.length === 1) return andConditions[0];
+    return { $and: andConditions };
   }
 
   private formatDateManual(date: Date): string {
@@ -88,30 +100,21 @@ export class AuditService {
   }
 
   async findAll(filterDto: AuditFilterDto) {
-    console.log('🔍 [Backend] 1. filterDto recibido:', filterDto);
-
     const page = Number(filterDto.page) || 1;
     const limit = Number(filterDto.limit) || 10;
     const skip = (page - 1) * limit;
-    
+
     const query = this.buildQuery(filterDto);
-    console.log('🔍 [Backend] Query construida para MongoDB:', JSON.stringify(query));
 
-    const data = await this.auditLogRepository.find({
-      where: query,
-      order: { eventDate: 'DESC' },
-      skip,
-      take: limit,
-    });
-
-    const countResult = await this.auditLogRepository.aggregate([
-      { $match: query },
-      { $count: 'total' }
-    ]).toArray();
-
-    const total = countResult.length > 0 ? countResult[0].total : 0;
-
-    console.log('🔍 [Backend] Resultados: total =', total, ', data.length =', data.length);
+    const [data, total] = await Promise.all([
+      this.auditLogRepository
+        .createCursor(query)
+        .sort({ eventDate: -1 })
+        .skip(skip)
+        .limit(limit)
+        .toArray(),
+      this.auditLogRepository.countBy(query),
+    ]);
 
     return {
       data,
@@ -136,14 +139,14 @@ export class AuditService {
           uniqueUsers: [
             { $match: { action: 'LOGIN', userEmail: { $nin: [null, ''] } } },
             { $group: { _id: '$userEmail' } },
-            { $count: 'count' }
+            { $count: 'count' },
           ],
           todayLogs: [
             { $match: { eventDate: { $gte: startOfDay, $lte: endOfDay } } },
-            { $count: 'count' }
-          ]
-        }
-      }
+            { $count: 'count' },
+          ],
+        },
+      },
     ]).toArray();
 
     const facetData = aggregationResult[0] || { actionCounts: [], uniqueUsers: [], todayLogs: [] };
@@ -160,13 +163,12 @@ export class AuditService {
     };
   }
 
-  // ✅ MÉTODO DE EXPORTACIÓN CON DISEÑO CORPORATIVO NETUNO
   async exportLogsToExcel(filterDto: AuditFilterDto): Promise<Buffer> {
     const query = this.buildQuery(filterDto);
-    const logs = await this.auditLogRepository.find({ 
-      where: query, 
-      order: { createdAt: 'DESC' } 
-    });
+    const logs = await this.auditLogRepository
+      .createCursor(query)
+      .sort({ eventDate: -1 })
+      .toArray();
 
     console.log(`📊 [Excel] Exportando ${logs.length} registros con diseño corporativo...`);
 
@@ -175,11 +177,11 @@ export class AuditService {
     workbook.created = new Date();
     (workbook.properties as any).title = 'Reporte de Auditoría de Sistema';
     (workbook.properties as any).company = 'NetUno C.A. - RIF: J-30108335-0';
-    
+
     const worksheet = workbook.addWorksheet('Auditoría', {
       properties: { defaultRowHeight: 20, defaultColWidth: 15 },
       pageSetup: {
-        paperSize: 9, // A4
+        paperSize: 9,
         orientation: 'landscape',
         fitToPage: true,
         fitToWidth: 1,
@@ -187,30 +189,30 @@ export class AuditService {
       }
     });
 
-    // ✅ 1. HEADER CORPORATIVO
+    // HEADER CORPORATIVO
     worksheet.mergeCells('A1:F1');
     const headerRow1 = worksheet.getRow(1);
     headerRow1.height = 40;
-    headerRow1.getCell(1).value = 'NOC'; 
-    headerRow1.getCell(1).font = { 
-      bold: true, 
-      size: 22, 
-      color: { argb: 'FF121227' }, // Azul Marino Pantone 532C
+    headerRow1.getCell(1).value = 'NOC';
+    headerRow1.getCell(1).font = {
+      bold: true,
+      size: 22,
+      color: { argb: 'FF121227' },
       name: 'Calibri'
     };
     headerRow1.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' };
     headerRow1.getCell(1).border = {
-      bottom: { style: 'thick', color: { argb: 'FF6BB1E2' } } // Azul Celeste Pantone 284C
+      bottom: { style: 'thick', color: { argb: 'FF6BB1E2' } }
     };
 
     worksheet.mergeCells('A2:F2');
     const headerRow2 = worksheet.getRow(2);
     headerRow2.height = 30;
     headerRow2.getCell(1).value = 'REPORTE DE AUDITORÍA DE SISTEMA';
-    headerRow2.getCell(1).font = { 
-      bold: true, 
-      size: 14, 
-      color: { argb: 'FF6BB1E2' }, // Azul Celeste
+    headerRow2.getCell(1).font = {
+      bold: true,
+      size: 14,
+      color: { argb: 'FF6BB1E2' },
       name: 'Calibri'
     };
     headerRow2.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' };
@@ -220,18 +222,17 @@ export class AuditService {
     headerRow3.height = 25;
     const generatedDate = new Date().toLocaleString('es-VE', { dateStyle: 'long', timeStyle: 'short' });
     headerRow3.getCell(1).value = `Generado: ${generatedDate} | Total de Registros: ${logs.length}`;
-    headerRow3.getCell(1).font = { 
-      italic: true, 
-      size: 10, 
-      color: { argb: 'FF808080' }, // Gris
+    headerRow3.getCell(1).font = {
+      italic: true,
+      size: 10,
+      color: { argb: 'FF808080' },
       name: 'Calibri'
     };
-    headerRow3.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' }; // Corregido typo 'ali-gnment'
+    headerRow3.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' };
 
-    // Espacio antes de la tabla
     worksheet.addRow([]);
-    
-    // ✅ 2. ENCABEZADOS DE TABLA
+
+    // ENCABEZADOS DE TABLA
     const headersRow = worksheet.addRow([
       'FECHA / HORA',
       'USUARIO',
@@ -240,11 +241,11 @@ export class AuditService {
       'IP',
       'DETALLES'
     ]);
-    
+
     headersRow.height = 30;
     headersRow.eachCell((cell) => {
-      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF121227' } }; // Azul Marino
-      cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11, name: 'Calibri' }; // Calibri Bold, Blanco
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF121227' } };
+      cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11, name: 'Calibri' };
       cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
       cell.border = {
         top: { style: 'thin', color: { argb: 'FFFFFFFF' } },
@@ -254,38 +255,33 @@ export class AuditService {
       };
     });
 
-    // ✅ 3. COLORES CORPORATIVOS PARA ACCIONES
+    // COLORES CORPORATIVOS PARA ACCIONES
     const actionColors: Record<string, string> = {
-      LOGIN: 'FFD4EDD9',        // Verde suave
-      LOGOUT: 'FFF0F4F8',       // Gris azulado muy claro
-      LOGIN_FAILED: 'FFF8D7DA', // Rojo suave
-      CREATE: 'FFD1ECF1',       // Azul claro
-      UPDATE: 'FFFFF3CD',       // Amarillo suave
-      DELETE: 'FFF5C6CB',       // Rojo suave
-      EXPORT: 'FFD1F2EB',       // Turquesa suave
-      CIERRE_TICKET: 'FFE0F2F1',   // Verde menta suave
-      REAPERTURA_TICKET: 'FFFDEBD0', // Amarillo pastel
-      CAMBIO_CONTRASEÑA: 'FFE8F5E9', // Verde muy suave  
-      INTENTO_CAMBIO_CONTRASEÑA_FALLIDO: 'FFFDEBD0', // Amarillo pastel
-      
-
+      LOGIN: 'FFD4EDD9',
+      LOGOUT: 'FFF0F4F8',
+      LOGIN_FAILED: 'FFF8D7DA',
+      CREATE: 'FFD1ECF1',
+      UPDATE: 'FFFFF3CD',
+      DELETE: 'FFF5C6CB',
+      EXPORT: 'FFD1F2EB',
+      CIERRE_TICKET: 'FFE0F2F1',
+      REAPERTURA_TICKET: 'FFFDEBD0',
+      CAMBIO_CONTRASEÑA: 'FFE8F5E9',
+      INTENTO_CAMBIO_CONTRASEÑA_FALLIDO: 'FFFDEBD0',
     };
 
-    // ✅ 4. DATOS DE LA TABLA
+    // DATOS DE LA TABLA
     logs.forEach((log: any, index) => {
       let formattedDate = 'SIN REGISTRO';
-      
-      // Nivel 1: eventDate
+
       if (log.eventDate) {
         const dateObj = new Date(log.eventDate);
         if (!isNaN(dateObj.getTime())) formattedDate = this.formatDateManual(dateObj);
       }
-      // Nivel 2: createdAt
       if (formattedDate === 'SIN REGISTRO' && log.createdAt) {
         const dateObj = new Date(log.createdAt);
         if (!isNaN(dateObj.getTime())) formattedDate = this.formatDateManual(dateObj);
       }
-      // Nivel 3: ObjectId timestamp (Infalible)
       if (formattedDate === 'SIN REGISTRO' && log._id) {
         try {
           const objectIdTimestamp = new ObjectId(log._id).getTimestamp();
@@ -313,17 +309,15 @@ export class AuditService {
           right: { style: 'thin', color: { argb: 'FFE0E0E0' } },
         };
         cell.alignment = { vertical: 'middle', wrapText: true };
-        cell.font = { name: 'Calibri', size: 10 }; // Calibri Regular
+        cell.font = { name: 'Calibri', size: 10 };
 
-        // Resaltar columna de Acción
         if (colNumber === 3) {
           const actionKey = log.action || '';
           cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: actionColors[actionKey] || 'FFFFFFFF' } };
-          cell.font = { bold: true, name: 'Calibri', size: 10 }; // Calibri Bold
+          cell.font = { bold: true, name: 'Calibri', size: 10 };
         }
       });
 
-      // Filas alternadas (Zebra striping) para mejor legibilidad
       if (index % 2 === 0) {
         row.eachCell((cell, colNumber) => {
           if (colNumber !== 3) {
@@ -333,41 +327,41 @@ export class AuditService {
       }
     });
 
-    // ✅ 5. FOOTER CORPORATIVO
+    // FOOTER CORPORATIVO
     worksheet.addRow([]);
     const footerRow = worksheet.addRow(['']);
     footerRow.height = 30;
-    
+
     const footerNumber = footerRow.number;
     worksheet.mergeCells(`A${footerNumber}:F${footerNumber}`);
     footerRow.getCell(1).value = 'NetUno C.A. - RIF: J-30108335-0 | Documento generado automáticamente por el Sistema de Auditoría';
     footerRow.getCell(1).font = { italic: true, size: 9, color: { argb: 'FF808080' }, name: 'Calibri' };
     footerRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
     footerRow.getCell(1).border = {
-      top: { style: 'thin', color: { argb: 'FF6BB1E2' } } // Línea Azul Celeste
+      top: { style: 'thin', color: { argb: 'FF6BB1E2' } }
     };
 
-    // ✅ 6. AJUSTE AUTOMÁTICO DE COLUMNAS
+    // AJUSTE AUTOMÁTICO DE COLUMNAS
     worksheet.columns.forEach((column, index) => {
       if (column) {
         let maxLength = 0;
-        const maxWidths = [22, 35, 20, 20, 18, 60]; // Anchos máximos recomendados
-        
+        const maxWidths = [22, 35, 20, 20, 18, 60];
+
         column.eachCell?.({ includeEmpty: true }, (cell) => {
           const columnLength = cell.value ? cell.value.toString().length : 10;
           if (columnLength > maxLength) {
             maxLength = columnLength;
           }
         });
-        
+
         column.width = Math.min(Math.max(maxLength + 2, 15), maxWidths[index] || 60);
       }
     });
 
-    // ✅ 7. CONGELAR PANELES (Mantener encabezado visible al hacer scroll)
+    // CONGELAR PANELES
     worksheet.views = [{ state: 'frozen', ySplit: 5 }];
 
     const buffer = await workbook.xlsx.writeBuffer();
-     return Buffer.from(buffer as unknown as Uint8Array);
+    return Buffer.from(buffer as unknown as Uint8Array);
   }
 }

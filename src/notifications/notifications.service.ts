@@ -4,7 +4,7 @@ import { MongoRepository } from 'typeorm';
 import { Notification } from './entities/notification.entity';
 import { UserSessionsService } from '../userSessions/userSessions.service';
 import { TicketService } from '../ticket/ticket.service';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { Cron } from '@nestjs/schedule';
 import { UsersService } from '../users/users.service';
 
 @Injectable()
@@ -85,7 +85,6 @@ export class NotificationsService {
     return unreadNotifications.length;
   }
 
-  // Crear notificación de cierre de ticket
   async notifyTicketClosure(ticket: any, userId: string) {
     await this.createNotification({
       userId,
@@ -98,7 +97,6 @@ export class NotificationsService {
     this.logger.log(`🔔 Notificación de cierre enviada para ticket ${ticket.caseNumber}`);
   }
 
-  // crear notificación de asignación manual
    async notifyManualAssignment(ticket: any, assignedUserId: string, assignedBy: string) {
     await this.createNotification({
       userId: assignedUserId,
@@ -164,48 +162,4 @@ export class NotificationsService {
     }
   }
 
-  // ==========================================
-  // CRON JOBS PARA ASIGNACIÓN AUTOMÁTICA DE TICKETS
-  // ==========================================
-  //@Cron('*/10 * * * *') // Cada 10 minutos
-  /*async checkAndNotifyStaleTickets() {
-    this.logger.log(' [CRON] Iniciando verificación de tickets sin asignar...');
-
-    const fourHoursAgo = new Date(Date.now() - 4 * 60 * 60 * 1000);
-    const unassignedStaleTickets = await this.ticketsService.findUnassignedStaleTickets(fourHoursAgo);
-    
-    for (const ticket of unassignedStaleTickets) {
-      const assignedOperator = await this.ticketsService.getLeastLoadedOperator(ticket.operatorResponsable);
-      
-      if (assignedOperator) {
-        // 1. Asignar el ticket
-        await this.ticketsService.updateTicket(ticket._id.toString(), {
-          operatorAsignado: assignedOperator._id.toString(),
-        } as any);
-
-        // 2.  NUEVO: Crear la notificación para el operador asignado
-        await this.createNotification({
-          userId: assignedOperator._id.toString(),
-          title: ' Ticket asignado automáticamente',
-          message: `Se te ha asignado el ticket ${ticket.caseNumber} por inactividad.`,
-          type: 'ticket_auto_assignment',
-          ticketId: ticket._id.toString(),
-          ticketNumber: ticket.caseNumber,
-          ticketNumbers: [ticket.caseNumber],
-        });
-        
-        this.logger.log(` Ticket ${ticket.caseNumber} asignado y notificado a ${assignedOperator.email}`);
-      } else {
-        this.logger.warn(` No se pudo asignar el ticket ${ticket.caseNumber}: No hay operadores disponibles.`);
-      }
-    }
-  }*/
-
-  /*private async assignTicketAutomatically(ticket: any): Promise<any> {
-    return null;
-  }*/
-
-  /*private async getLeastLoadedOperator(): Promise<any> {
-    return null;
-  }*/
 }
