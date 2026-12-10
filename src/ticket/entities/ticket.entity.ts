@@ -116,7 +116,7 @@ export class Ticket {
   operador?: string;
 
   @Column({ nullable: true })
-  cerradoPor?: string; 
+  cerradoPor?: string;
 
   @Column({ nullable: true })
   severidad?: string;
@@ -140,8 +140,21 @@ export class Ticket {
   cCierreSoporte?: number;
 
   @Column({ nullable: true })
-  mttrTotal?: number; // MTTR (Mean Time To Repair) del ticket: el tiempo total de resolución, expresado en minutos. = horaInicioFalla  - horaCierreFalla
+  mttrTotal?: number;
 
+  @Column({ type: 'number', default: 0 })
+  tiempoAsignadoOperador?: number;
+  @Column({ type: Date, nullable: true })
+  fechaAsignacionOpA?: Date;
+
+  @Column({ type: 'array', default: [] })
+  historialAsignaciones?: Array<{
+    operadorId: string;
+    operadorNombre: string;
+    desde: Date;
+    hasta: Date;
+    duracionMinutos: number;
+  }>;
   @CreateDateColumn()
   createdAt!: Date;
 

@@ -71,6 +71,10 @@ export class TicketService {
           tipoCliente: tipoClienteNormalizado as any,
           caseNumber: currentCaseNumber,
           operatorResponsable: userId || undefined,
+          tiempoAsignadoOperador: 0,
+          fechaAsignacionOpA: new Date(),
+          historialAsignaciones: [],
+        
         });
         const savedTicket = await this.ticketRepository.save(newTicket);
         return Array.isArray(savedTicket) ? savedTicket[0]! : savedTicket;
@@ -474,20 +478,52 @@ if (filters.ttZoho?.trim()) {
       Object.entries(updateTicketDto).filter(([, value]) => value !== undefined)
     );
 
-    //  Normalizar tipoCliente a array
-    if (updateData.tipoCliente !== undefined) {
-      const incidentType = updateData.incidentType || oldTicket.incidentType;
-      updateData.tipoCliente = this.normalizeTipoCliente(updateData.tipoCliente as any, incidentType);
-    }
-
     const oldAsignado = String(oldTicket.operatorAsignado || '').trim();
     const newAsignado = String(updateData.operatorAsignado || '').trim();
     const asignacionCambio = newAsignado && newAsignado !== oldAsignado;
 
+   if (asignacionCambio && oldAsignado) {
+      const ahora = new Date();
+      const fechaAsignacionAnterior = oldTicket.fechaAsignacionOpA || oldTicket.createdAt;
+
+      // Calcular tiempo transcurrido en minutos
+      const tiempoTranscurrido = Math.max(
+        0,
+        Math.round((ahora.getTime() - new Date(fechaAsignacionAnterior).getTime()) / 60000)
+      );
+
+      // Acumular tiempo asignado
+      const tiempoAcumulado = (oldTicket.tiempoAsignadoOperador || 0) + tiempoTranscurrido;
+
+      // Registrar en historial
+      const historial = oldTicket.historialAsignaciones || [];
+      historial.push({
+        operadorId: oldAsignado,
+        operadorNombre: oldAsignado,
+        desde: new Date(fechaAsignacionAnterior),
+        hasta: ahora,
+        duracionMinutos: tiempoTranscurrido,
+      });
+
+      updateData.tiempoAsignadoOperador = tiempoAcumulado;
+      updateData.fechaAsignacionOpA = ahora;
+      updateData.historialAsignaciones = historial;
+
+      this.logger.log(
+        `⏱️ [updateTicket] Operador ${oldAsignado} tuvo el ticket ${oldTicket.caseNumber} por ${tiempoTranscurrido}min. Total acumulado: ${tiempoAcumulado}min`
+      );
+    }
+    //  Normalizar tipoCliente a array
+      if (updateData.tipoCliente !== undefined) {
+      const incidentType = updateData.incidentType || oldTicket.incidentType;
+      updateData.tipoCliente = this.normalizeTipoCliente(updateData.tipoCliente as any, incidentType);
+    }
+    
     updateData.updatedAt = new Date();
 
-    const result = await this.ticketRepository.updateOne({ _id: objectId }, { $set: updateData });
+     const result = await this.ticketRepository.updateOne({ _id: objectId }, { $set: updateData });
     if (result.matchedCount === 0) throw new NotFoundException(`Ticket con ID ${id} no encontrado`);
+
 
        // Si cambió la asignación, enviar NOTIFICACIÓN GENERAL a todos los operadores activos
     if (asignacionCambio) {
@@ -581,6 +617,31 @@ if (filters.ttZoho?.trim()) {
       cerradoPor: userId,
     };
 
+        if (ticket.operatorAsignado && ticket.fechaAsignacionOpA) {
+      const tiempoFinal = Math.max(
+        0,
+        Math.round((horaCierre.getTime() - new Date(ticket.fechaAsignacionOpA).getTime()) / 60000)
+      );
+      const tiempoTotalAsignado = (ticket.tiempoAsignadoOperador || 0) + tiempoFinal;
+
+      updateData.tiempoAsignadoOperador = tiempoTotalAsignado;
+
+      // Agregar al historial
+      const historial = ticket.historialAsignaciones || [];
+      historial.push({
+        operadorId: String(ticket.operatorAsignado),
+        operadorNombre: String(ticket.operatorAsignado),
+        desde: ticket.fechaAsignacionOpA,
+        hasta: horaCierre,
+        duracionMinutos: tiempoFinal,
+      });
+      updateData.historialAsignaciones = historial;
+
+      this.logger.log(
+        `⏱️ [closeTicket] Último operador ${ticket.operatorAsignado} tuvo el ticket ${ticket.caseNumber} por ${tiempoFinal}min. Total: ${tiempoTotalAsignado}min`
+      );
+    }
+
     if (updateDto) {
       if (updateDto.escaladoPor) updateData.escaladoPor = updateDto.escaladoPor;
       if (updateDto.imputable) updateData.imputable = updateDto.imputable;
@@ -591,7 +652,7 @@ if (filters.ttZoho?.trim()) {
       { $set: updateData },
     );
 
-    if (req) {
+     if (req) {
       const userData = (req as any).user;
       await this.notificationsService.notifyTicketClosure(ticket, userData?._id?.toString() || 'SYSTEM');
     }
