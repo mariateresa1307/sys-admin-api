@@ -25,105 +25,145 @@ export class ReportsService {
     private readonly miscellaneousRepository: MongoRepository<Miscellaneous>,
     @InjectRepository(User)
     private readonly userRepository: MongoRepository<User>,
-  ) {}
+  ) { }
 
+  private extractHexId(val: any): string {
+    if (!val) return '';
 
-  private buildDateQuery(fechaInicio?: string, fechaFin?: string, mes?: string): any {
-    let startDate: Date;
-    let endDate: Date;
-    let datePrefix: string | undefined;
-
-    // ✅ Offset de Venezuela: UTC-4 (sumamos 4 horas para convertir hora local a UTC)
-    const VENEZUELA_OFFSET_HOURS = 4;
-
-    if (mes) {
-      const [year, month] = mes.split('-').map(Number);
-      const monthPadded = month.toString().padStart(2, '0');
-      datePrefix = `${year}-${monthPadded}`;
-      
-      // ✅ Primer día del mes a las 00:00 hora Venezuela = 04:00 UTC
-      startDate = new Date(Date.UTC(year, month - 1, 1, VENEZUELA_OFFSET_HOURS, 0, 0, 0));
-      // ✅ Último día del mes a las 23:59:59 hora Venezuela
-      endDate = new Date(Date.UTC(year, month, 0, 23 + VENEZUELA_OFFSET_HOURS, 59, 59, 999));
-      
-    } else if (fechaInicio && fechaFin) {
-      const [startYear, startMonth, startDay] = fechaInicio.split('-').map(Number);
-      const [endYear, endMonth, endDay] = fechaFin.split('-').map(Number);
-      
-      // ✅ Fecha inicio: 00:00 hora Venezuela = 04:00 UTC del mismo día
-      startDate = new Date(Date.UTC(startYear, startMonth - 1, startDay, VENEZUELA_OFFSET_HOURS, 0, 0, 0));
-      // ✅ Fecha fin: 23:59:59 hora Venezuela = 03:59:59 UTC del día siguiente
-      endDate = new Date(Date.UTC(endYear, endMonth - 1, endDay, 23 + VENEZUELA_OFFSET_HOURS, 59, 59, 999));
-      
-    } else {
-      return {};
+    // 1) String puro → ya es hex o contiene hex
+    if (typeof val === 'string') {
+      if (/^[0-9a-fA-F]{24}$/.test(val)) return val;
+      const match = val.match(/([0-9a-fA-F]{24})/);
+      return match ? match[1] : val;
     }
 
-    console.log('🔍 [buildDateQuery] Rango con zona horaria Venezuela (UTC-4):', {
-      startDate: startDate.toISOString(),
-      endDate: endDate.toISOString()
-    });
+    // 2) Si es objeto, detectar por DUCK-TYPING (no instanceof)
+    if (typeof val === 'object') {
+      // ObjectId real (driver mongodb): tiene toHexString y _id
+      if (typeof val.toHexString === 'function') {
+        try { return val.toHexString(); } catch { }
+      }
 
-    const startStr = startDate.toISOString();
-    const endStr = endDate.toISOString();
+      // Binary del driver mongodb: tiene .buffer o .value
+      if (val.buffer && typeof val.buffer === 'object' && typeof val.buffer.toString === 'function') {
+        const hex = val.buffer.toString('hex');
+        if (/^[0-9a-fA-F]{24}$/.test(hex)) return hex;
+      }
+      if (val.value && typeof val.value === 'object' && typeof val.value.toString === 'function') {
+        const hex = val.value.toString('hex');
+        if (/^[0-9a-fA-F]{24}$/.test(hex)) return hex;
+      }
 
-    return {
-      $or: [
-        // 1. Tickets CERRADOS en el período (horaCierreFalla dentro del rango)
-        { 
-          $and: [
-            { status: 'CERRADO' },
-            {
-              $or: [
-                { horaCierreFalla: { $gte: startDate, $lte: endDate } as any },
-                datePrefix 
-                  ? { horaCierreFalla: { $type: "string", $regex: `^${datePrefix}` } as any }
-                  : { horaCierreFalla: { $type: "string", $gte: startStr, $lte: endStr } as any }
-              ]
-            }
-          ]
-        },
-        
-        // 2. Tickets NO CERRADOS que iniciaron en el período
-        {
-          $and: [
-            { status: { $ne: 'CERRADO' } },
-            {
-              $or: [
-                { horaInicioFalla: { $gte: startDate, $lte: endDate } as any },
-                datePrefix 
-                  ? { horaInicioFalla: { $type: "string", $regex: `^${datePrefix}` } as any }
-                  : { horaInicioFalla: { $type: "string", $gte: startStr, $lte: endStr } as any },
-                { createdAt: { $gte: startDate, $lte: endDate } as any }
-              ]
-            }
-          ]
-        },
+      // Buffer plano (Node.js)
+      if (typeof Buffer !== 'undefined' && Buffer.isBuffer(val)) {
+        const hex = val.toString('hex');
+        if (/^[0-9a-fA-F]{24}$/.test(hex)) return hex;
+      }
 
-        // 3. Fallback: Si no hay horaCierreFalla ni horaInicioFalla, usar horaDeteccionNoc
-        {
-          $and: [
-            { 
-              $or: [
-                { horaCierreFalla: null },
-                { horaCierreFalla: { $exists: false } },
-                { horaInicioFalla: null },
-                { horaInicioFalla: { $exists: false } }
-              ]
-            },
-            {
-              $or: [
-                datePrefix
-                  ? { horaDeteccionNoc: { $type: "string", $regex: `^${datePrefix}` } as any }
-                  : { horaDeteccionNoc: { $type: "string", $gte: startStr, $lte: endStr } as any },
-                { horaDeteccionNoc: { $gte: startDate, $lte: endDate } as any }
-              ]
-            }
-          ]
-        }
-      ]
-    };
+      // ObjectId serializado como {_bsontype: 'ObjectId', id: Buffer}
+      if (val._bsontype === 'ObjectId' || val._bsontype === 'Binary') {
+        if (val.id && Buffer.isBuffer(val.id)) return val.id.toString('hex');
+        if (val.buffer && Buffer.isBuffer(val.buffer)) return val.buffer.toString('hex');
+        if (val.value && Buffer.isBuffer(val.value)) return val.value.toString('hex');
+      }
+
+      // Objeto ya poblado con 'valor' (documento Miscellaneous)
+      if (typeof val.valor === 'string') return val.valor;
+
+      // Objeto con _id / id anidado
+      if (val._id !== undefined) return this.extractHexId(val._id);
+      if (val.id !== undefined) return this.extractHexId(val.id);
+
+      // Último recurso: extraer cualquier hex de 24 del string
+      const str = String(val);
+      const match = str.match(/([0-9a-fA-F]{24})/);
+      return match ? match[1] : str;
+    }
+
+    return String(val);
   }
+
+
+private resolveOperatorName(val: any, operadorMap: Map<string, string>): { id: string; name: string } {
+  if (!val) return { id: '', name: '' };
+
+  // Objeto poblado con datos de usuario
+  if (typeof val === 'object' && val !== null &&
+      (val.primerNombre || val.nombre || val.name || val.username || val.email)) {
+    const name = [val.primerNombre, val.segundoNombre, val.primerApellido, val.segundoApellido]
+      .filter(Boolean).join(' ').trim() || val.nombre || val.name || val.username || val.email || '';
+    const id = this.extractHexId(val._id ?? val.id ?? val);
+    return { id, name: name || id };
+  }
+
+  const hexId = this.extractHexId(val);
+
+  // No es hex de 24 → ya es un nombre legible (caso cerradoPor guardado como texto)
+  if (!/^[0-9a-fA-F]{24}$/.test(hexId)) {
+    return { id: hexId, name: hexId };
+  }
+
+  // Es hex de 24 → buscar en mapa de usuarios
+  return { id: hexId, name: operadorMap.get(hexId) || `ID: ${hexId}` };
+}
+private buildDateQuery(fechaInicio?: string, fechaFin?: string, mes?: string): any {
+  let startDate: Date;
+  let endDate: Date;
+  let datePrefix: string | undefined;
+
+  const VENEZUELA_OFFSET_HOURS = 4;
+
+  if (mes) {
+    const [year, month] = mes.split('-').map(Number);
+    const monthPadded = month.toString().padStart(2, '0');
+    datePrefix = `${year}-${monthPadded}`;
+
+    startDate = new Date(Date.UTC(year, month - 1, 1, VENEZUELA_OFFSET_HOURS, 0, 0, 0));
+    endDate = new Date(Date.UTC(year, month, 0, 23 + VENEZUELA_OFFSET_HOURS, 59, 59, 999));
+
+  } else if (fechaInicio && fechaFin) {
+    const [startYear, startMonth, startDay] = fechaInicio.split('-').map(Number);
+    const [endYear, endMonth, endDay] = fechaFin.split('-').map(Number);
+
+    startDate = new Date(Date.UTC(startYear, startMonth - 1, startDay, VENEZUELA_OFFSET_HOURS, 0, 0, 0));
+    endDate = new Date(Date.UTC(endYear, endMonth - 1, endDay, 23 + VENEZUELA_OFFSET_HOURS, 59, 59, 999));
+
+  } else {
+    return {};
+  }
+
+  console.log('🔍 [buildDateQuery] Rango con zona horaria Venezuela (UTC-4):', {
+    startDate: startDate.toISOString(),
+    endDate: endDate.toISOString()
+  });
+
+  const startStr = startDate.toISOString();
+  const endStr = endDate.toISOString();
+
+  // ✅ FILTRO UNIFICADO: solo por horaInicioFalla (con fallback a createdAt)
+  return {
+    $or: [
+      // 1. horaInicioFalla como Date (objeto fecha)
+      { horaInicioFalla: { $gte: startDate, $lte: endDate } },
+      // 2. horaInicioFalla como string con regex de prefijo (ej: "2026-12")
+      ...(datePrefix ? [{ horaInicioFalla: { $type: "string", $regex: `^${datePrefix}` } }] : []),
+      // 3. horaInicioFalla como string con rango ISO
+      ...(!datePrefix ? [{ horaInicioFalla: { $type: "string", $gte: startStr, $lte: endStr } }] : []),
+      // 4. Fallback: si no tiene horaInicioFalla, usar createdAt
+      {
+        $and: [
+          {
+            $or: [
+              { horaInicioFalla: null },
+              { horaInicioFalla: { $exists: false } }
+            ]
+          },
+          { createdAt: { $gte: startDate, $lte: endDate } }
+        ]
+      }
+    ]
+  };
+}
 
   async getPreview(filterDto: ReportFilterDto): Promise<ReportPreviewModel | undefined> {
     const { grupo, plataforma, cliente, mes, fechaInicio, fechaFin } = filterDto;
@@ -158,7 +198,7 @@ export class ReportsService {
     }
   }
 
-// ============ GRUPO A  ============
+  // ============ GRUPO A  ============
 
   async GrupoA(tickets: any[], filterDto: ReportFilterDto): Promise<ReporteModelGroupA> {
     const [categoriasRed, tiposCliente] = await Promise.all([
@@ -172,10 +212,10 @@ export class ReportsService {
     const incidentesPorServicio = tickets.filter(t => tipoClienteIds.includes(String(t.tipoCliente))).length;
     const totalTickets = tickets.length;
     const ticketsConMttr = tickets.filter(t => t.mttrTotal && t.mttrTotal > 0);
-    
+
     const [mttrByCategory, mttrTipoCliente] = await Promise.all([
-      this.aggregateAverageMttrByField('networkCategory', categoryIds, { 
-        _id: { $in: ticketsConMttr.map(t => t._id) } 
+      this.aggregateAverageMttrByField('networkCategory', categoryIds, {
+        _id: { $in: ticketsConMttr.map(t => t._id) }
       }),
       this.aggregateAverageMttrByField('tipoCliente', tipoClienteIds, {
         _id: { $in: ticketsConMttr.map(t => t._id) }
@@ -296,28 +336,28 @@ export class ReportsService {
 
   async getTicketsForExport(filterDto: ReportFilterDto): Promise<any[]> {
     const { plataforma, cliente, mes, fechaInicio, fechaFin, grupo } = filterDto;
-    
+
     const query: any = {};
-    
+
     if (grupo !== 'C') {
       query.status = TICKET_STATUS.CERRADO;
       query.afectacion = true;
     }
-    
+
     console.log('📊 [Export] Filtros recibidos:', filterDto);
 
     const dateQuery = this.buildDateQuery(fechaInicio, fechaFin, mes);
     if (Object.keys(dateQuery).length > 0) {
       Object.assign(query, dateQuery);
     }
-    
+
     if (plataforma && plataforma !== 'TODAS') {
       query.networkCategory = plataforma;
     }
     if (cliente && cliente !== 'TODOS') {
       query.tipoCliente = cliente;
     }
-    
+
     const tickets = await this.ticketRepository.find(query as any);
     console.log(`📊 [Export] Tickets encontrados en BD (Grupo ${grupo}):`, tickets.length);
 
@@ -330,7 +370,7 @@ export class ReportsService {
   async GrupoB(tickets: Array<Ticket>): Promise<ReporteModelGroupB> {
     try {
       console.log('📊 [GrupoB] Iniciando procesamiento. Tickets totales:', tickets.length);
-      
+
       const ticketLength = tickets.length;
       const cerrados = tickets.filter(t => t.status === TICKET_STATUS.CERRADO);
       const ahora = Date.now();
@@ -348,7 +388,7 @@ export class ReportsService {
       });
 
       const tipoClienteIds = Array.from(tipoClienteIdsSet).map((id) => new ObjectId(id));
-      const tipoClientes = tipoClienteIds.length > 0 
+      const tipoClientes = tipoClienteIds.length > 0
         ? await this.miscellaneousRepository.find({ _id: { $in: tipoClienteIds } })
         : [];
 
@@ -367,7 +407,7 @@ export class ReportsService {
 
       const tiempoPorServicios = this.obtenerTiempoPromedioPorServicio(tickets);
       const fallasRecurrentesRaw = this.calcularFallasRecurrentes(ultimos30);
-      
+
       const fallasRecurrentes = fallasRecurrentesRaw.map(falla => ({
         servicio: tipoClientes.find(tc => tc._id.toString() === falla.servicio)?.valor || falla.servicio,
         causaRaiz: causasRaiz.find(cr => cr._id.toString() === falla.causaRaiz)?.valor || falla.causaRaiz,
@@ -390,7 +430,7 @@ export class ReportsService {
         const ticket = t as any;
         const tipoClienteNombre = tipoClientes.find(tc => tc._id.toString() === String(t.tipoCliente))?.valor || String(t.tipoCliente);
         const causaRaizNombre = causasRaiz.find(cr => cr._id.toString() === String(ticket.causaRaiz))?.valor || String(ticket.causaRaiz);
-        
+
         const horas = t.mttrTotal ? Math.floor(t.mttrTotal / 60) : 0;
         const mins = t.mttrTotal ? Math.round(t.mttrTotal % 60) : 0;
         const duracion = t.mttrTotal ? `${horas}h ${mins}m` : '0h 0m';
@@ -433,294 +473,247 @@ export class ReportsService {
   }
 
   // ============ GRUPO C — POR OPERADOR (TODOS LOS TICKETS) ============
-   // ============ GRUPO C — POR OPERADOR (TODOS LOS TICKETS) ============
-  async GrupoC(tickets: any[]): Promise<ReporteModelGroupC> {
-    try {
-      console.log('📊 [GrupoC] Iniciando procesamiento. Tickets TOTALES recibidos:', tickets.length);
+ async GrupoC(tickets: any[]): Promise<ReporteModelGroupC> {
+  try {
+    console.log('📊 [GrupoC] Iniciando procesamiento. Tickets TOTALES recibidos:', tickets.length);
+    const todosLosTickets = tickets;
 
-      const todosLosTickets = tickets;
+    // ============================================
+    // 1. FILTRO POR TURNO
+    // ============================================
+    const recibidosDia = todosLosTickets.filter(t => {
+      const fecha = new Date((t as any).horaInicioFalla || t.createdAt);
+      return fecha.getHours() >= 7 && fecha.getHours() < 19;
+    });
+    const recibidosNoche = todosLosTickets.filter(t => {
+      const fecha = new Date((t as any).horaInicioFalla || t.createdAt);
+      return fecha.getHours() < 7 || fecha.getHours() >= 19;
+    });
+    const cerradosDia = todosLosTickets.filter(t =>
+      (t.status === TICKET_STATUS.CERRADO || t.status === 'CERRADO') &&
+      this.esTurnoDiurno(new Date((t as any).closedAt || t.updatedAt || t.createdAt))
+    );
+    const cerradosNoche = todosLosTickets.filter(t =>
+      (t.status === TICKET_STATUS.CERRADO || t.status === 'CERRADO') &&
+      !this.esTurnoDiurno(new Date((t as any).closedAt || t.updatedAt || t.createdAt))
+    );
 
-      // ============================================
-      // 1. FILTRO POR TURNO (DÍA / NOCHE)
-      // ============================================
-      const recibidosDia = todosLosTickets.filter(t => {
-        const fecha = new Date((t as any).horaDeteccionNoc || t.createdAt);
-        const hora = fecha.getHours();
-        return hora >= 7 && hora < 19; // 7am - 7pm
-      });
+    // ============================================
+    // 2. TASAS
+    // ============================================
+    const tasaRotacionDiurna = recibidosDia.length > 0
+      ? Math.round((cerradosDia.length / recibidosDia.length) * 10000) / 100 : 0;
+    const tasaRotacionNocturna = recibidosNoche.length > 0
+      ? Math.round((cerradosNoche.length / recibidosNoche.length) * 10000) / 100 : 0;
+    const totalRecibidosTurno = recibidosDia.length + recibidosNoche.length;
+    const totalCerradosTurno = cerradosDia.length + cerradosNoche.length;
+    const eficienciaCierre = totalRecibidosTurno > 0
+      ? Math.round((totalCerradosTurno / totalRecibidosTurno) * 10000) / 100 : 0;
 
-      const recibidosNoche = todosLosTickets.filter(t => {
-        const fecha = new Date((t as any).horaDeteccionNoc || t.createdAt);
-        const hora = fecha.getHours();
-        return hora < 7 || hora >= 19; // 7pm - 7am
-      });
-      
-      // Para cerrados, usamos closedAt o updatedAt (momento de resolución)
-      const cerradosDia = todosLosTickets.filter(t => 
-        (t.status === TICKET_STATUS.CERRADO || t.status === 'CERRADO') && 
-        this.esTurnoDiurno(new Date((t as any).closedAt || t.updatedAt || t.createdAt))
-      );
-      
-      const cerradosNoche = todosLosTickets.filter(t => 
-        (t.status === TICKET_STATUS.CERRADO || t.status === 'CERRADO') && 
-        !this.esTurnoDiurno(new Date((t as any).closedAt || t.updatedAt || t.createdAt))
-      );
+    // ============================================
+    // 3. RECOLECCIÓN DE IDs DE OPERADORES
+    // ============================================
+    const operadorIdsSet = new Set<string>();
+    todosLosTickets.forEach(t => {
+      [t.operatorResponsable, (t as any).operador, t.operatorAsignado, (t as any).cerradoPor]
+        .forEach(v => {
+          const hex = this.extractHexId(v);
+          if (/^[0-9a-fA-F]{24}$/.test(hex)) operadorIdsSet.add(hex);
+        });
+    });
 
-      // ============================================
-      // 2. TASAS DE ROTACIÓN Y EFICIENCIA
-      // ============================================
-      const tasaRotacionDiurna = recibidosDia.length > 0 
-        ? Math.round((cerradosDia.length / recibidosDia.length) * 10000) / 100 
-        : 0;
-      const tasaRotacionNocturna = recibidosNoche.length > 0 
-        ? Math.round((cerradosNoche.length / recibidosNoche.length) * 10000) / 100 
-        : 0;
+    const validObjectIds = Array.from(operadorIdsSet).map(id => new ObjectId(id));
+    const operadoresDB = validObjectIds.length > 0
+      ? await this.userRepository.find({ _id: { $in: validObjectIds } })
+      : [];
 
-      const totalRecibidosTurno = recibidosDia.length + recibidosNoche.length;
-      const totalCerradosTurno = cerradosDia.length + cerradosNoche.length;
-      const eficienciaCierre = totalRecibidosTurno > 0 
-        ? Math.round((totalCerradosTurno / totalRecibidosTurno) * 10000) / 100 
-        : 0;
-
-      // ============================================
-      // 3. RECOLECCIÓN DE IDs DE OPERADORES
-      // ============================================
-      const operadorIdsSet = new Set<string>();
-      todosLosTickets.forEach(t => {
-        if (t.operatorResponsable) operadorIdsSet.add(String(t.operatorResponsable).trim());
-        if ((t as any).operador) operadorIdsSet.add(String((t as any).operador).trim());
-        if (t.operatorAsignado) operadorIdsSet.add(String(t.operatorAsignado).trim());
-        // ✅ NUEVO: También recolectar el ID de quien cerró
-        if ((t as any).cerradoPor) operadorIdsSet.add(String((t as any).cerradoPor).trim());
-      });
-
-      const validObjectIds = Array.from(operadorIdsSet)
-        .filter(id => /^[0-9a-fA-F]{24}$/.test(id))
-        .map(id => new ObjectId(id));
-
-      const operadoresDB = validObjectIds.length > 0
-        ? await this.userRepository.find({ _id: { $in: validObjectIds } })
-        : [];
-
-      // ============================================
-      // 4. MAPA DE NOMBRES DE OPERADORES
-      // ============================================
-      const operadorMap = new Map<string, string>();
-      operadoresDB.forEach(u => {
-        const userId = u._id?.toString();
-        if (!userId) return;
-        const nombreCompleto = [
-          (u as any).primerNombre, (u as any).segundoNombre, 
-          (u as any).primerApellido, (u as any).segundoApellido
-        ].filter(Boolean).join(' ').trim() || 
+    // ============================================
+    // 4. MAPA DE NOMBRES DE OPERADORES
+    // ============================================
+    const operadorMap = new Map<string, string>();
+    operadoresDB.forEach(u => {
+      const userId = u._id?.toString();
+      if (!userId) return;
+      const nombreCompleto = [
+        (u as any).primerNombre, (u as any).segundoNombre,
+        (u as any).primerApellido, (u as any).segundoApellido
+      ].filter(Boolean).join(' ').trim() ||
         (u as any).nombre || (u as any).username || (u as any).email || 'Usuario Desconocido';
-        operadorMap.set(userId, nombreCompleto);
-      });
+      operadorMap.set(userId, nombreCompleto);
+    });
 
-      // ============================================
-      // 5. ESTRUCTURA DE CONTEO POR OPERADOR
-      // ============================================
-      interface OperadorStats {
-        name: string;
-        cantidad: number;
-        total: number;
-        comoResponsable: number;
-        comoAsignado: number;
-        cerrados: number; // ✅ NUEVO: Tickets cerrados por este operador
-      }
-
-      const ticketsPorOperadorMap = new Map<string, OperadorStats>();
-
-      const getOrCreateStats = (opId: string): OperadorStats | null => {
-        if (!opId || opId === 'undefined' || opId === 'null') return null;
-        
-        let opName = operadorMap.get(opId);
-        if (!opName) {
-          opName = (!/^[0-9a-fA-F]{24}$/.test(opId) && opId.length > 3) 
-            ? opId 
-            : `ID: ${opId}`;
-        }
-
-        if (!ticketsPorOperadorMap.has(opName)) {
-          ticketsPorOperadorMap.set(opName, { 
-            name: opName, 
-            cantidad: 0, 
-            total: 0, 
-            comoResponsable: 0, 
-            comoAsignado: 0, 
-            cerrados: 0 
-          });
-        }
-        return ticketsPorOperadorMap.get(opName)!;
-      };
-
-      // ============================================
-      // 6. CONTEO PRINCIPAL POR TICKET
-      // ============================================
-      todosLosTickets.forEach(t => {
-        const respId = String((t as any).operatorResponsable || (t as any).operador || '').trim();
-        const asigId = String((t as any).operatorAsignado || '').trim();
-        const isCerrado = (t.status === TICKET_STATUS.CERRADO || t.status === 'CERRADO');
-
-        // 6.1 Conteo por Responsabilidad
-        if (respId) {
-          const stats = getOrCreateStats(respId);
-          if (stats) {
-            stats.cantidad += 1;
-            stats.total += 1;
-            stats.comoResponsable += 1;
-          }
-        }
-
-        // 6.2 Conteo por Asignación (si es distinto al responsable, para no duplicar total)
-        if (asigId && asigId !== respId) {
-          const stats = getOrCreateStats(asigId);
-          if (stats) {
-            stats.cantidad += 1;
-            stats.total += 1;
-            stats.comoAsignado += 1;
-          }
-        }
-
-        // 6.3 ✅ Conteo de CIERRE (usando el campo 'cerradoPor')
-        if (isCerrado) {
-          const closerId = String((t as any).cerradoPor || '').trim();
-          
-          if (closerId && closerId !== 'SYSTEM') {
-            const stats = getOrCreateStats(closerId);
-            if (stats) {
-              stats.cerrados += 1; // ✅ Se suma el cierre a este operador
-            }
-          }
-        }
-      });
-
-      // ============================================
-      // 7. ORDENAMIENTO Y MÉTRICAS GLOBALES
-      // ============================================
-      const ticketsPorOperador = Array.from(ticketsPorOperadorMap.values())
-        .sort((a, b) => b.total - a.total);
-      
-      const operadoresUnicos = ticketsPorOperador.length || 1;
-      const promedioPorOperador = todosLosTickets.length > 0 
-        ? Math.round((todosLosTickets.length / operadoresUnicos) * 100) / 100 
-        : 0;
-
-      const totalTicketsCerrados = todosLosTickets.filter(
-        t => t.status === TICKET_STATUS.CERRADO || t.status === 'CERRADO'
-      ).length;
-      const totalTicketsActivos = todosLosTickets.filter(
-        t => t.status !== TICKET_STATUS.CERRADO && t.status !== 'CERRADO'
-      ).length;
-      const totalTicketsGeneral = todosLosTickets.length;
-
-      const ticketsDia = todosLosTickets.filter(t => {
-        const fecha = new Date((t as any).horaDeteccionNoc || t.createdAt);
-        return this.esTurnoDiurno(fecha);
-      }).length;
-
-      const ticketsNoche = todosLosTickets.filter(t => {
-        const fecha = new Date((t as any).horaDeteccionNoc || t.createdAt);
-        return !this.esTurnoDiurno(fecha);
-      }).length;
-
-      console.log('📊 [GrupoC] Desglose verificado:', { 
-        total: totalTicketsGeneral, 
-        cerrados: totalTicketsCerrados, 
-        activos: totalTicketsActivos, 
-        dia: ticketsDia, 
-        noche: ticketsNoche,
-        tasaRotacionDiurna: `${tasaRotacionDiurna}%`,
-        tasaRotacionNocturna: `${tasaRotacionNocturna}%`
-      });
-
-      // ============================================
-      // 8. DETALLE PARA EXPORTACIÓN
-      // ============================================
-      const ticketsDetalle = todosLosTickets.map(t => {
-        const respId = String((t as any).operatorResponsable || (t as any).operador || '').trim();
-        const asigId = String((t as any).operatorAsignado || '').trim();
-        const closerId = String((t as any).cerradoPor || '').trim();
-        
-        const opRespName = operadorMap.get(respId) || 
-          (respId.length > 3 && !/^[0-9a-fA-F]{24}$/.test(respId) 
-            ? respId 
-            : (respId ? `ID: ${respId}` : 'N/A'));
-        const opAsigName = operadorMap.get(asigId) || 
-          (asigId.length > 3 && !/^[0-9a-fA-F]{24}$/.test(asigId) 
-            ? asigId 
-            : (asigId ? `ID: ${asigId}` : 'N/A'));
-        const opCierreName = operadorMap.get(closerId) || 
-          (closerId.length > 3 && !/^[0-9a-fA-F]{24}$/.test(closerId) 
-            ? closerId 
-            : (closerId ? `ID: ${closerId}` : 'N/A'));
-        
-        const fechaCierre = new Date((t as any).closedAt || t.updatedAt || t.createdAt);
-        const turno = this.esTurnoDiurno(fechaCierre) ? 'Diurno (7am-7pm)' : 'Nocturno (7pm-7am)';
-        const horas = t.mttrTotal ? Math.floor(t.mttrTotal / 60) : 0;
-        const mins = t.mttrTotal ? Math.round(t.mttrTotal % 60) : 0;
-
-        return {
-          caseNumber: t.caseNumber || (t as any).numeroTicket || '',
-          tipoIncidencia: Array.isArray((t as any).incidentType) 
-            ? (t as any).incidentType[0] 
-            : ((t as any).incidentType || ''),
-          networkCategory: t.networkCategory || '',
-          tipoCliente: t.tipoCliente || '',
-          status: t.status || 'N/A',
-          horaInicioFalla: (t as any).horaInicioFalla || t.createdAt,
-          horaCierre: (t as any).horaCierreFalla || (t as any).closedAt || t.updatedAt,
-          duracion: t.mttrTotal ? `${horas}h ${mins}m` : '0h 0m',
-          operadorResponsable: opRespName,
-          operadorAsignado: opAsigName,
-          operadorCierre: opCierreName, // ✅ NUEVO: Quién cerró el ticket
-          turno: turno,
-        };
-      });
-
-      // ============================================
-      // 9. RETORNO FINAL
-      // ============================================
-      return {
-        cards: [
-          { 
-            title: 'Tasa rotación diurna', 
-            value: `${tasaRotacionDiurna}%`, 
-            subtitle: `Turno 7am-7pm (total ${recibidosDia.length} tickets)`, 
-            color: '#42f5a8' 
-          },
-          { 
-            title: 'Tasa rotación nocturna', 
-            value: `${tasaRotacionNocturna}%`, 
-            subtitle: `Turno 7pm-7am (total ${recibidosNoche.length} tickets)`, 
-            color: '#4287f5' 
-          },
-          { 
-            title: 'Eficiencia de cierre', 
-            value: `${eficienciaCierre}%`, 
-            subtitle: `Total (${totalCerradosTurno} de ${totalRecibidosTurno} tickets)`, 
-            color: '#42f5d4' 
-          },
-        ],
-        ticketsPorOperador, // ✅ Contiene: { name, total, comoResponsable, comoAsignado, cerrados }
-        promedioPorOperador,
-        cantidadOperadores: operadoresUnicos,
-        ticketsDetalle,
-        totalTicketsCerrados,
-        totalTicketsActivos,
-        totalTicketsGeneral,
-        ticketsDia,      
-        ticketsNoche,
-        recibidosDia: recibidosDia.length,
-        recibidosNoche: recibidosNoche.length,
-        cerradosDia: cerradosDia.length,
-        cerradosNoche: cerradosNoche.length,
-      };
-    } catch (error) {
-      console.error('❌ [GrupoC] ERROR CRÍTICO:', error);
-      throw error;
+    // ============================================
+    // 5. ESTRUCTURA DE CONTEO
+    // ============================================
+    interface OperadorStats {
+      name: string;
+      cantidad: number;
+      total: number;
+      comoResponsable: number;
+      comoAsignado: number;
+      cerrados: number;
+      porMedioEscalamiento: Record<string, number>;
     }
+    const ticketsPorOperadorMap = new Map<string, OperadorStats>();
+
+    const getOrCreateStats = (opName: string): OperadorStats | null => {
+      if (!opName || opName === 'undefined' || opName === 'null') return null;
+      if (!ticketsPorOperadorMap.has(opName)) {
+        ticketsPorOperadorMap.set(opName, {
+          name: opName, cantidad: 0, total: 0,
+          comoResponsable: 0, comoAsignado: 0, cerrados: 0, porMedioEscalamiento: {},
+        });
+      }
+      return ticketsPorOperadorMap.get(opName)!;
+    };
+
+    // ============================================
+    // 6. CONTEO PRINCIPAL (usando resolveOperatorName)
+    // ============================================
+    todosLosTickets.forEach(t => {
+      const resp = this.resolveOperatorName(t.operatorResponsable ?? (t as any).operador, operadorMap);
+      const asig = this.resolveOperatorName((t as any).operatorAsignado, operadorMap);
+      const closer = this.resolveOperatorName((t as any).cerradoPor, operadorMap);
+      const escaladoPor = String((t as any).escaladoPor || '').trim();
+      const isCerrado = (t.status === TICKET_STATUS.CERRADO || t.status === 'CERRADO');
+
+      if (resp.name) {
+        const stats = getOrCreateStats(resp.name);
+        if (stats) {
+          stats.cantidad += 1;
+          stats.total += 1;
+          stats.comoResponsable += 1;
+          if (escaladoPor) {
+            const k = escaladoPor.toUpperCase();
+            stats.porMedioEscalamiento[k] = (stats.porMedioEscalamiento[k] || 0) + 1;
+          }
+        }
+      }
+      if (asig.name && asig.name !== resp.name) {
+        const stats = getOrCreateStats(asig.name);
+        if (stats) {
+          stats.cantidad += 1;
+          stats.total += 1;
+          stats.comoAsignado += 1;
+        }
+      }
+      if (isCerrado && closer.name && closer.name !== 'SYSTEM') {
+        const stats = getOrCreateStats(closer.name);
+        if (stats) stats.cerrados += 1;
+      }
+    });
+
+    // ============================================
+    // 7. ORDENAMIENTO Y MÉTRICAS
+    // ============================================
+    const ticketsPorOperador = Array.from(ticketsPorOperadorMap.values())
+      .sort((a, b) => b.total - a.total);
+    const operadoresUnicos = ticketsPorOperador.length || 1;
+    const promedioPorOperador = todosLosTickets.length > 0
+      ? Math.round((todosLosTickets.length / operadoresUnicos) * 100) / 100 : 0;
+    const totalTicketsCerrados = todosLosTickets.filter(
+      t => t.status === TICKET_STATUS.CERRADO || t.status === 'CERRADO'
+    ).length;
+    const totalTicketsActivos = todosLosTickets.filter(
+      t => t.status !== TICKET_STATUS.CERRADO && t.status !== 'CERRADO'
+    ).length;
+    const totalTicketsGeneral = todosLosTickets.length;
+    const ticketsDia = todosLosTickets.filter(t => {
+      const fecha = new Date((t as any).horaInicioFalla || t.createdAt);
+      return this.esTurnoDiurno(fecha);
+    }).length;
+    const ticketsNoche = todosLosTickets.filter(t => {
+      const fecha = new Date((t as any).horaInicioFalla || t.createdAt);
+      return !this.esTurnoDiurno(fecha);
+    }).length;
+
+    // ============================================
+    // 8. DETALLE PARA EXPORTACIÓN
+    // ============================================
+    const miscAll = await this.miscellaneousRepository.find();
+    const miscMap = new Map<string, string>();
+    miscAll.forEach(m => {
+      const hexId = this.extractHexId(m._id);
+      miscMap.set(hexId, m.valor);
+    });
+
+    const ticketsDetalle = todosLosTickets.map(t => {
+      const resp = this.resolveOperatorName(t.operatorResponsable ?? (t as any).operador, operadorMap);
+      const asig = this.resolveOperatorName((t as any).operatorAsignado, operadorMap);
+      const closer = this.resolveOperatorName((t as any).cerradoPor, operadorMap);
+
+      const fechaCierre = new Date((t as any).closedAt || t.updatedAt || t.createdAt);
+      const turno = this.esTurnoDiurno(fechaCierre) ? 'Diurno (7am-7pm)' : 'Nocturno (7pm-7am)';
+      const horas = t.mttrTotal ? Math.floor(t.mttrTotal / 60) : 0;
+      const mins = t.mttrTotal ? Math.round(t.mttrTotal % 60) : 0;
+
+      const resolveTipoCliente = (val: any): string => {
+        if (!val) return '';
+        if (typeof val === 'object' && val !== null && val.valor) return val.valor;
+        if (Array.isArray(val)) {
+          return val.map(v => {
+            if (typeof v === 'object' && v !== null && v.valor) return v.valor;
+            const hexId = this.extractHexId(v);
+            return miscMap.get(hexId) || hexId;
+          }).filter(Boolean).join(', ');
+        }
+        const hexId = this.extractHexId(val);
+        return miscMap.get(hexId) || hexId;
+      };
+
+      const resolveNetworkCategory = (val: any): string => {
+        if (!val) return '';
+        if (typeof val === 'object' && val !== null && val.valor) return val.valor;
+        const hexId = this.extractHexId(val);
+        return miscMap.get(hexId) || hexId;
+      };
+
+      return {
+        caseNumber: t.caseNumber || (t as any).numeroTicket || '',
+        tipoIncidencia: Array.isArray((t as any).incidentType)
+          ? (t as any).incidentType[0] : ((t as any).incidentType || ''),
+        networkCategory: resolveNetworkCategory(t.networkCategory),
+        tipoCliente: resolveTipoCliente(t.tipoCliente),
+        status: t.status || 'N/A',
+        escaladoPor: String((t as any).escaladoPor || '').trim(), 
+        horaInicioFalla: (t as any).horaInicioFalla || t.createdAt,
+        horaCierre: (t as any).horaCierreFalla || (t as any).closedAt || t.updatedAt,
+        duracion: t.mttrTotal ? `${horas}h ${mins}m` : '0h 0m',
+        operadorResponsable: resp.name || 'N/A',
+        operadorAsignado: asig.name || '',
+        operadorCierre: closer.name || 'N/A',
+        turno: turno,
+      };
+    });
+
+    // ============================================
+    // 9. RETORNO
+    // ============================================
+    return {
+      cards: [
+        { title: 'Tasa rotación diurna', value: `${tasaRotacionDiurna}%`, subtitle: `Turno 7am-7pm (total ${recibidosDia.length} tickets)`, color: '#42f5a8' },
+        { title: 'Tasa rotación nocturna', value: `${tasaRotacionNocturna}%`, subtitle: `Turno 7pm-7am (total ${recibidosNoche.length} tickets)`, color: '#4287f5' },
+        { title: 'Eficiencia de cierre', value: `${eficienciaCierre}%`, subtitle: `Total (${totalCerradosTurno} de ${totalRecibidosTurno} tickets)`, color: '#42f5d4' },
+      ],
+      ticketsPorOperador,
+      promedioPorOperador,
+      cantidadOperadores: operadoresUnicos,
+      ticketsDetalle,
+      totalTicketsCerrados,
+      totalTicketsActivos,
+      totalTicketsGeneral,
+      ticketsDia,
+      ticketsNoche,
+      recibidosDia: recibidosDia.length,
+      recibidosNoche: recibidosNoche.length,
+      cerradosDia: cerradosDia.length,
+      cerradosNoche: cerradosNoche.length,
+    };
+  } catch (error) {
+    console.error('❌ [GrupoC] ERROR CRÍTICO:', error);
+    throw error;
   }
+}
 
 
   // ============ GRUPO D ============
@@ -729,7 +722,7 @@ export class ReportsService {
     try {
       console.log('📊 [GrupoD] === INICIO PROCESAMIENTO ===');
       console.log('📊 [GrupoD] Tickets totales recibidos:', tickets.length);
-      
+
       const tipoClienteIdsSet = new Set<string>();
       let sinServicioCount = 0;
 
@@ -745,8 +738,8 @@ export class ReportsService {
       console.log(`️ [GrupoD] Tickets SIN SERVICIO válido: ${sinServicioCount}`);
 
       const tipoClienteIds = Array.from(tipoClienteIdsSet).map(id => new ObjectId(id));
-      const tipoClientes = tipoClienteIds.length > 0 
-        ? await this.miscellaneousRepository.find({ _id: { $in: tipoClienteIds } }) 
+      const tipoClientes = tipoClienteIds.length > 0
+        ? await this.miscellaneousRepository.find({ _id: { $in: tipoClienteIds } })
         : [];
 
       const tipoClienteMap = new Map<string, string>();
@@ -757,56 +750,56 @@ export class ReportsService {
       const incidentesMayores = tickets.filter(t => {
         const rawTipo = t.incidentType || t.tipoIncidencia || '';
         const tipoIncidencia = String(rawTipo).toUpperCase();
-        
+
         const esMasiva = tipoIncidencia.includes('MASIVA');
-        const esFallaPlataforma = (t as any).fallaPlataforma === true || 
-                                   (t as any).granImpacto === true ||
-                                   tipoIncidencia.includes('PLATAFORMA');
-        
+        const esFallaPlataforma = (t as any).fallaPlataforma === true ||
+          (t as any).granImpacto === true ||
+          tipoIncidencia.includes('PLATAFORMA');
+
         return esMasiva || esFallaPlataforma;
       });
 
       console.log('📊 [GrupoD] Incidentes mayores encontrados:', incidentesMayores.length);
 
-      const incidentesPorMesMap = new Map<string, { 
-        total: number; 
-        masivas: number; 
-        banca: number; 
+      const incidentesPorMesMap = new Map<string, {
+        total: number;
+        masivas: number;
+        banca: number;
         carrier: number;
         corporativo: number;
         otros: number;
-        tickets: string[] 
+        tickets: string[]
       }>();
 
       tickets.forEach(t => {
         const d = new Date(t.createdAt);
         const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-        
+
         const rawTipo = t.incidentType || t.tipoIncidencia || '';
         const tipoIncidencia = String(rawTipo).toUpperCase();
         const tipoClienteId = String(t.tipoCliente || '');
         const tipoClienteNombre = tipoClienteMap.get(tipoClienteId) || '';
-        
+
         const esMasiva = tipoIncidencia.includes('MASIVA');
         const esBanca = tipoClienteNombre.toUpperCase().includes('BANCA');
         const esCarrier = tipoClienteNombre.toUpperCase().includes('CARRIER');
         const esCorporativo = tipoClienteNombre.toUpperCase().includes('CORPORATIVO');
-        
+
         if (!incidentesPorMesMap.has(key)) {
-          incidentesPorMesMap.set(key, { 
-            total: 0, 
-            masivas: 0, 
-            banca: 0, 
+          incidentesPorMesMap.set(key, {
+            total: 0,
+            masivas: 0,
+            banca: 0,
             carrier: 0,
             corporativo: 0,
             otros: 0,
-            tickets: [] 
+            tickets: []
           });
         }
-        
+
         const mesData = incidentesPorMesMap.get(key)!;
         mesData.total += 1;
-        
+
         if (esMasiva) {
           mesData.masivas += 1;
         } else if (esBanca) {
@@ -818,7 +811,7 @@ export class ReportsService {
         } else {
           mesData.otros += 1;
         }
-        
+
         mesData.tickets.push(t.caseNumber || t.numeroTicket || '');
       });
 
@@ -864,8 +857,8 @@ export class ReportsService {
         return tieneActualizacion || tieneBitacora || tieneTT || estaDocumentado;
       });
 
-      const pctCambiosDocumentados = fallasCriticas.length > 0 
-        ? Math.round((fallasDocumentadas.length / fallasCriticas.length) * 10000) / 100 
+      const pctCambiosDocumentados = fallasCriticas.length > 0
+        ? Math.round((fallasDocumentadas.length / fallasCriticas.length) * 10000) / 100
         : 0;
 
       console.log('📊 [GrupoD] Fallas críticas:', fallasCriticas.length);
@@ -875,14 +868,14 @@ export class ReportsService {
       const rankingServiciosConNombres = this.groupCount(tickets, t => {
         const tipoClienteId = String(t.tipoCliente);
         const nombreServicio = tipoClienteMap.get(tipoClienteId);
-        
+
         if (!nombreServicio || !tipoClienteId || tipoClienteId.length < 3) {
           return 'FALLAS MASIVAS';
         }
-        
+
         return nombreServicio;
       });
-      
+
       const casoMasDemandante = rankingServiciosConNombres.length > 0 ? rankingServiciosConNombres[0] : null;
 
       const horasEnteras = Math.floor(tiempoEscalamientoHoras);
@@ -927,7 +920,7 @@ export class ReportsService {
 
     tickets.forEach(t => {
       const tipo = normalize(t);
-      
+
       // ✅ Matching más preciso: buscar palabras clave específicas
       if (tipo.includes('MASIVA')) {
         counts.MASIVA++;
