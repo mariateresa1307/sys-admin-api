@@ -83,7 +83,7 @@ export class ReportsController {
       });
     });
 
-    // Estilar encabezados
+    //  encabezados
     worksheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
     worksheet.getRow(1).fill = {
       type: 'pattern',

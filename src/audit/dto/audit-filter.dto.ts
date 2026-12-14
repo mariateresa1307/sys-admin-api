@@ -34,4 +34,8 @@ export class AuditFilterDto {
   @IsOptional()
   @IsString()
   endDate?: string;
+
+  @IsOptional()
+  @IsString()
+  ticket?: string;
 }

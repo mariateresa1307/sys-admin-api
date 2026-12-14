@@ -16,12 +16,12 @@ import { TicketService } from '../ticket/ticket.service';
 export class AuthService {
   constructor(
     private readonly usersService: UsersService,
-    private readonly ticketService: TicketService, 
+    private readonly ticketService: TicketService,
     private readonly notificationsService: NotificationsService,
     @InjectRepository(AuditLog)
     private readonly auditLogRepository: MongoRepository<AuditLog>,
     private readonly jwtService: JwtService,
-  ) {}
+  ) { }
 
   async login(
     loginDto: LoginDto,
@@ -34,10 +34,10 @@ export class AuthService {
 
     if (!user) {
       await this.createAuditLog({
-      
+
         userEmail: loginDto.email,
         action: AuditAction.LOGIN_FAILED,
-         moduleId: AUDIT_MODULES.AUTH,
+        moduleId: AUDIT_MODULES.AUTH,
         ipAddress,
         userAgent,
         details: 'Usuario no encontrado',
@@ -58,7 +58,7 @@ export class AuthService {
         ipAddress,
         userAgent,
         details: 'password invalid',
-          moduleId: AUDIT_MODULES.AUTH, 
+        moduleId: AUDIT_MODULES.AUTH,
       });
       throw new UnauthorizedException('Credenciales inválidas');
     }
@@ -75,7 +75,7 @@ export class AuthService {
       expiresIn: '24h',
     });
 
-   
+
     try {
       const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
       const criticalTickets = await this.ticketService.findDelayedTickets(oneHourAgo);
@@ -85,8 +85,8 @@ export class AuthService {
           userId: user._id.toString(),
           title: `⚠️ Atención: ${criticalTickets.length} ticket(s) requieren revisión`,
           message: `Al iniciar sesión, detectamos ${criticalTickets.length} ticket(s) sin actualizar por más de 1 hora.`,
-          type: 'login_alert',
-          ticketNumber: criticalTickets[0].caseNumber || 'N/A',
+          type: 'login_stale_alert',                        // ✅ unificado
+          ticketNumbers: criticalTickets.map(t => t.caseNumber).filter(Boolean), // ✅ array
         });
       }
     } catch (error) {
@@ -125,7 +125,7 @@ export class AuthService {
       userAgent: params.userAgent,
       details: params.details,
       moduleId: params.moduleId,
-      
+
     });
 
     await this.auditLogRepository.save(auditLog);

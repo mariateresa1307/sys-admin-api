@@ -12,7 +12,7 @@ import { UsersModule } from '../users/users.module';
     TypeOrmModule.forFeature([Notification]),
     UserSessionsModule,
     forwardRef(() => TicketModule),
-    forwardRef(() => UsersModule), // ✅ Agregado forwardRef por seguridad
+    forwardRef(() => UsersModule),
   ],
   controllers: [NotificationsController],
   providers: [NotificationsService],
