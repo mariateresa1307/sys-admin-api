@@ -160,4 +160,30 @@ export class Ticket {
 
   @UpdateDateColumn()
   updatedAt!: Date;
+
+
+  @Column({ nullable: true })
+holdReason?: string;
+
+@Column({ type: Date, nullable: true })
+holdDate?: Date;
+
+@Column({ nullable: true })
+holdBy?: string;
+
+@Column({ type: 'number', default: 0 })
+holdCount?: number;
+
+@Column({ type: 'number', default: 0 })
+tiempoEnHold?: number;
+
+@Column({ type: 'array', default: [] })
+historialHolds?: Array<{
+  operadorId: string;
+  operadorNombre: string;
+  desde: Date;
+  hasta?: Date;
+  duracionMinutos: number;
+  razon: string;
+  }>;
 }

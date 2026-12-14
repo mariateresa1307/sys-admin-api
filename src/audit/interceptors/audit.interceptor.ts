@@ -22,16 +22,16 @@ export class AuditInterceptor implements NestInterceptor {
     const controller = context.getClass().name;
     const handler = context.getHandler().name;
 
-// ✅ LOGS DE DEPURACIÓN (eliminar después)
-  console.log('🔍 [INTERCEPTOR] Controller:', controller);
-  console.log('🔍 [INTERCEPTOR] Handler:', handler);
-  console.log('🔍 [INTERCEPTOR] URL:', url);
-  console.log('🔍 [INTERCEPTOR] Method:', method);
+    // ✅ LOGS DE DEPURACIÓN (eliminar después)
+    console.log('🔍 [INTERCEPTOR] Controller:', controller);
+    console.log('🔍 [INTERCEPTOR] Handler:', handler);
+    console.log('🔍 [INTERCEPTOR] URL:', url);
+    console.log('🔍 [INTERCEPTOR] Method:', method);
 
-   if (
+    if (
       controller === 'UserSessionsController' ||
       controller === 'NotificationsController' ||
-      controller === 'AuditController' || 
+      controller === 'AuditController' ||
       url.startsWith('/notifications')
     ) {
       return next.handle();
@@ -42,9 +42,11 @@ export class AuditInterceptor implements NestInterceptor {
     const isTicketReopen = url.includes('/reopen') && method === 'PUT';
     const isLogout = handler === 'logout' || url.includes('/logout');
     const isLogin = handler === 'login' || url.includes('/login');
-    const isPasswordChange = handler === 'changePassword' || url.includes('/change-password'); // ✅ NUEVO
+    const isPasswordChange = handler === 'changePassword' || url.includes('/change-password');
     const isUpdate = method === 'PUT' || method === 'PATCH';
     const isDelete = method === 'DELETE';
+    const isTicketHold = url.includes('/hold') && method === 'PUT';
+    const isTicketResume = url.includes('/resume') && method === 'PUT';
 
     let userEmail = user?.email;
     let userId = user?.sub || user?._id;
@@ -53,7 +55,7 @@ export class AuditInterceptor implements NestInterceptor {
       userEmail = body?.email;
     }
 
-     if (isLogout && (!userEmail || !userId)) {
+    if (isLogout && (!userEmail || !userId)) {
       console.log('🔍 [AuditInterceptor] Intentando extraer usuario del token para logout...');
       try {
         const authHeader = headers.authorization;
@@ -72,7 +74,7 @@ export class AuditInterceptor implements NestInterceptor {
       }
     }
 
-      if (isLogout) {
+    if (isLogout) {
       console.log('🔍 [AuditInterceptor] Logout detectado:', {
         userEmail,
         userId,
@@ -95,10 +97,12 @@ export class AuditInterceptor implements NestInterceptor {
           else if (method === 'POST') action = AuditAction.CREATE;
           else if (isUpdate) action = AuditAction.UPDATE;
           else if (method === 'DELETE') action = AuditAction.DELETE;
+          else if (isTicketHold) action = AuditAction.HOLD_TICKET;
+          else if (isTicketResume) action = AuditAction.RESUME_TICKET;
 
           if (action && (user || isLogout || isLogin || isPasswordChange)) {
-            const oldValue = (isUpdate || isDelete || isTicketClose || isTicketReopen) 
-              ? (request as any).oldValue 
+            const oldValue = (isUpdate || isDelete || isTicketClose || isTicketReopen)
+              ? (request as any).oldValue
               : undefined;
 
             let detailsMessage = '';
@@ -110,7 +114,7 @@ export class AuditInterceptor implements NestInterceptor {
               detailsMessage = `Login de usuario ${userEmail || 'desconocido'}`;
             } else if (isPasswordChange) {
               detailsMessage = `Cambio de contraseña para usuario ${userEmail || 'desconocido'}`;
-            }else if (isTicketClose && oldValue) {
+            } else if (isTicketClose && oldValue) {
               const caseNum = oldValue.caseNumber || 'S/N';
               detailsMessage = `Cierre de Ticket: ${caseNum}`;
               recordIdToSave = caseNum;
@@ -150,14 +154,25 @@ export class AuditInterceptor implements NestInterceptor {
               const subject = response?.subject || body?.subject || 'Sin asunto';
               detailsMessage = `Creación de Ticket: ${caseNum} - ${subject}`;
               recordIdToSave = caseNum;
-            }else if (action === AuditAction.CREATE && (module === 'SERVICE' || module === 'SERVICES') && response) {
+            } else if (action === AuditAction.CREATE && (module === 'SERVICE' || module === 'SERVICES') && response) {
               const name = response?.name || body?.name || response?.id_circuito || body?.id_circuito || 'S/N';
               detailsMessage = `Creación de Servicio: ${name}`;
-            }else if (action === AuditAction.CREATE && (module === 'USER' || module === 'USERS') && response) {
+            } else if (action === AuditAction.CREATE && (module === 'USER' || module === 'USERS') && response) {
               const email = response?.email || body?.email || 'S/N';
               const name = `${response?.primerNombre || body?.primerNombre || ''} ${response?.primerApellido || body?.primerApellido || ''}`.trim() || 'Sin nombre';
               detailsMessage = `Creación de Usuario: ${email} - ${name}`;
-            } else {detailsMessage = `${action} en ${module}${params?.id ? ` (ID: ${params.id})` : ''}`;
+            } else if (isTicketHold && oldValue) {
+              const caseNum = oldValue.caseNumber || 'S/N';
+              const reason = body?.reason || 'Sin razón';
+              detailsMessage = `Ticket en Hold: ${caseNum} - Razón: ${reason}`;
+              recordIdToSave = caseNum;
+            } else if (isTicketResume && oldValue) {
+              const caseNum = oldValue.caseNumber || 'S/N';
+              detailsMessage = `Ticket Reanudado: ${caseNum}`;
+              recordIdToSave = caseNum;
+            }
+            else {
+              detailsMessage = `${action} en ${module}${params?.id ? ` (ID: ${params.id})` : ''}`;
             }
 
             const auditData = {

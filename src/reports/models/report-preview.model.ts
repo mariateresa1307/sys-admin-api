@@ -42,21 +42,30 @@ export interface ReporteModelGroupB extends ReportPreviewModel {
 
 // ✅ GRUPO C — Operativos 7x24
 export interface ReporteModelGroupC extends ReportPreviewModel {
-  ticketsPorOperador?: { name: string; cantidad: number }[];
+  ticketsPorOperador?: Array<{
+    name: string;
+    cantidad: number;
+    total: number;
+    comoResponsable: number;
+    comoAsignado: number;
+    cerrados: number;
+    holds: number;
+    porMedioEscalamiento: Record<string, number>;
+  }>;
   promedioPorOperador?: number;
   cantidadOperadores?: number;
-    ticketsDetalle?: any[];
-     totalTicketsCerrados?: number;
+  ticketsDetalle?: any[];
+  totalTicketsCerrados?: number;
   totalTicketsActivos?: number;
   totalTicketsGeneral?: number;
   ticketsDia?: number;
   ticketsNoche?: number;
-    recibidosDia?: number;
+  recibidosDia?: number;
   recibidosNoche?: number;
   cerradosDia?: number;
   cerradosNoche?: number;
+  totalHolds?: number;
 }
-
 // ✅ GRUPO D — Calidad y mejora
 export interface ReporteModelGroupD extends ReportPreviewModel {
   incidentesMayoresPorMes?: { mes: string; cantidad: number }[];

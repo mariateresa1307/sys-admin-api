@@ -559,6 +559,7 @@ export class ReportsService {
         comoResponsable: number;
         comoAsignado: number;
         cerrados: number;
+        holds: number;
         porMedioEscalamiento: Record<string, number>;
       }
       const ticketsPorOperadorMap = new Map<string, OperadorStats>();
@@ -568,7 +569,7 @@ export class ReportsService {
         if (!ticketsPorOperadorMap.has(opName)) {
           ticketsPorOperadorMap.set(opName, {
             name: opName, cantidad: 0, total: 0,
-            comoResponsable: 0, comoAsignado: 0, cerrados: 0, porMedioEscalamiento: {},
+            comoResponsable: 0, comoAsignado: 0, cerrados: 0, holds: 0, porMedioEscalamiento: {},
           });
         }
         return ticketsPorOperadorMap.get(opName)!;
@@ -607,6 +608,16 @@ export class ReportsService {
         if (isCerrado && closer.name && closer.name !== 'SYSTEM') {
           const stats = getOrCreateStats(closer.name);
           if (stats) stats.cerrados += 1;
+        }
+        if (t.status === TICKET_STATUS.HOLD) {
+          const holdById = this.extractHexId((t as any).holdBy);
+          if (holdById) {
+            const holdByName = operadorMap.get(holdById);
+            if (holdByName) {
+              const stats = getOrCreateStats(holdByName);
+              if (stats) stats.holds += 1;
+            }
+          }
         }
       });
 
@@ -765,6 +776,8 @@ export class ReportsService {
         recibidosNoche: recibidosNoche.length,
         cerradosDia: cerradosDia.length,
         cerradosNoche: cerradosNoche.length,
+        totalHolds: todosLosTickets.filter(t => t.status === TICKET_STATUS.HOLD).length,
+
       };
     } catch (error) {
       console.error('❌ [GrupoC] ERROR CRÍTICO:', error);

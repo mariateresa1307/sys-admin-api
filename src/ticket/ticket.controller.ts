@@ -1,4 +1,4 @@
-import { Body, Controller, Get,Param,  Post,  Patch,  Put,  Query,  UsePipes, ValidationPipe, UseGuards, Req,  UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Post, Patch, Put, Query, UsePipes, ValidationPipe, UseGuards, Req, UseInterceptors } from '@nestjs/common';
 import type { Request } from 'express';
 import { TicketService } from './ticket.service';
 import { TicketDto } from './dto/create-ticket.dto';
@@ -132,4 +132,24 @@ export class TicketController {
     
     return this.ticketService.reopenTicket(id, req);
   }
+
+  @Put(':id/hold')
+async holdTicket(
+  @Param('id') id: string,
+  @Body() body: { reason: string },
+  @Req() req: Request,
+) {
+  if (!body.reason?.trim()) {
+    throw new BadRequestException('La razón del hold es obligatoria');
+  }
+  return this.ticketService.holdTicket(id, body.reason.trim(), req);
+}
+
+@Put(':id/resume')
+async resumeTicket(
+  @Param('id') id: string,
+  @Req() req: Request,
+) {
+  return this.ticketService.resumeTicket(id, req);
+}
 }

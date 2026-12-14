@@ -851,4 +851,100 @@ if (filters.ttZoho?.trim()) {
 
     return selected;
   }
+
+  async holdTicket(id: string, reason: string, req?: Request): Promise<Ticket> {
+  let objectId: ObjectId;
+  try { objectId = new ObjectId(id); } catch { throw new BadRequestException('ID inválido'); }
+
+  const ticket = await this.ticketRepository.findOne({ _id: objectId } as any);
+  if (!ticket) throw new NotFoundException(`Ticket ${id} no encontrado`);
+
+  if (ticket.status === TICKET_STATUS.CERRADO) {
+    throw new BadRequestException('No se puede pausar un ticket cerrado');
+  }
+
+  if (ticket.status === TICKET_STATUS.HOLD) {
+    throw new BadRequestException('El ticket ya está en hold');
+  }
+
+  const userId = (req as any)?.user?._id?.toString() || (req as any)?.user?.id?.toString() || 'SYSTEM';
+  const ahora = new Date();
+
+  const updateData: any = {
+    status: TICKET_STATUS.HOLD,
+    holdReason: reason,
+    holdDate: ahora,
+    holdBy: userId,
+    holdCount: (ticket.holdCount || 0) + 1,
+    updatedAt: ahora,
+  };
+
+  await this.ticketRepository.updateOne({ _id: objectId }, { $set: updateData });
+
+  // Notificación a todos los operadores activos
+  await this.notificationsService.notifyActiveUsers({
+    title: '⏸️ Ticket en Hold',
+    message: `El ticket ${ticket.caseNumber} ha sido pausado. Razón: ${reason}`,
+    type: 'ticket_hold',
+    ticketId: ticket._id.toString(),
+    ticketNumber: ticket.caseNumber,
+  });
+
+  this.logger.log(`⏸️ [holdTicket] Ticket ${ticket.caseNumber} en hold por ${userId}`);
+  return this.findTicketById(id);
+}
+
+async resumeTicket(id: string, req?: Request): Promise<Ticket> {
+  let objectId: ObjectId;
+  try { objectId = new ObjectId(id); } catch { throw new BadRequestException('ID inválido'); }
+
+  const ticket = await this.ticketRepository.findOne({ _id: objectId } as any);
+  if (!ticket) throw new NotFoundException(`Ticket ${id} no encontrado`);
+
+  if (ticket.status !== TICKET_STATUS.HOLD) {
+    throw new BadRequestException('El ticket no está en hold');
+  }
+
+  const ahora = new Date();
+  const tiempoEnHold = ticket.holdDate
+    ? Math.round((ahora.getTime() - new Date(ticket.holdDate).getTime()) / 60000)
+    : 0;
+
+  // Registrar en historial
+  const historial = ticket.historialHolds || [];
+  const userId = (req as any)?.user?._id?.toString() || (req as any)?.user?.id?.toString() || 'SYSTEM';
+  historial.push({
+    operadorId: ticket.holdBy || userId,
+    operadorNombre: ticket.holdBy || userId,
+    desde: ticket.holdDate || ahora,
+    hasta: ahora,
+    duracionMinutos: tiempoEnHold,
+    razon: ticket.holdReason || 'Sin razón especificada',
+  });
+
+  const updateData: any = {
+    status: TICKET_STATUS.ACTIVO,
+    holdReason: undefined,
+    holdDate: undefined,
+    holdBy: undefined,
+    tiempoEnHold: (ticket.tiempoEnHold || 0) + tiempoEnHold,
+    historialHolds: historial,
+    updatedAt: ahora,
+  };
+
+  await this.ticketRepository.updateOne({ _id: objectId }, { $set: updateData });
+
+  // Notificación
+  await this.notificationsService.notifyActiveUsers({
+    title: '▶️ Ticket Reanudado',
+    message: `El ticket ${ticket.caseNumber} ha sido reanudado después de ${tiempoEnHold} min en hold.`,
+    type: 'ticket_resume',
+    ticketId: ticket._id.toString(),
+    ticketNumber: ticket.caseNumber,
+  });
+
+  this.logger.log(`▶️ [resumeTicket] Ticket ${ticket.caseNumber} reanudado por ${userId}`);
+  return this.findTicketById(id);
+}
+  
 }
