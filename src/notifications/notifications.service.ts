@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { MongoRepository } from 'typeorm';
+import { MongoRepository, ObjectId } from 'typeorm';
 import { Notification } from './entities/notification.entity';
 import { UserSessionsService } from '../userSessions/userSessions.service';
 import { TicketService } from '../ticket/ticket.service';
@@ -63,12 +63,21 @@ export class NotificationsService {
       take: limit,
     });
   }
-  async markAsRead(notificationId: string) {
-    return await this.notificationRepository.update(
-      { _id: notificationId } as any,
+async markAsRead(notificationId: string) {
+  try {
+    // ✅ Convertir string a ObjectId para que MongoDB lo encuentre
+    const objectId = new ObjectId(notificationId);
+    const result = await this.notificationRepository.update(
+      { _id: objectId } as any,
       { read: true } as any
     );
+    this.logger.log(`🔔 [markAsRead] ID: ${notificationId} → affected: ${(result as any).affected}`);
+    return result;
+  } catch (error) {
+    this.logger.error(`❌ [markAsRead] Error:`, error);
+    return { affected: 0 };
   }
+}
 
   // Actualiza todos los del usuario en lugar de borrar
   async markAllAsRead(userId: string) {
