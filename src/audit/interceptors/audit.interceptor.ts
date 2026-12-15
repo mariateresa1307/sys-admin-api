@@ -94,14 +94,15 @@ export class AuditInterceptor implements NestInterceptor {
           else if (isPasswordChange) action = AuditAction.CAMBIO_CONTRASEÑA;
           else if (isTicketClose) action = AuditAction.CIERRE_TICKET;
           else if (isTicketReopen) action = AuditAction.REAPERTURA_TICKET;
+          else if (isTicketHold) action = AuditAction.HOLD_TICKET;
+          else if (isTicketResume) action = AuditAction.RESUME_TICKET;
           else if (method === 'POST') action = AuditAction.CREATE;
           else if (isUpdate) action = AuditAction.UPDATE;
           else if (method === 'DELETE') action = AuditAction.DELETE;
-          else if (isTicketHold) action = AuditAction.HOLD_TICKET;
-          else if (isTicketResume) action = AuditAction.RESUME_TICKET;
 
           if (action && (user || isLogout || isLogin || isPasswordChange)) {
-            const oldValue = (isUpdate || isDelete || isTicketClose || isTicketReopen)
+           const oldValue = (isUpdate || isDelete || isTicketClose || isTicketReopen || isTicketHold || isTicketResume)
+
               ? (request as any).oldValue
               : undefined;
 

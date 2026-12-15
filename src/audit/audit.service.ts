@@ -268,6 +268,8 @@ export class AuditService {
       REAPERTURA_TICKET: 'FFFDEBD0',
       CAMBIO_CONTRASEÑA: 'FFE8F5E9',
       INTENTO_CAMBIO_CONTRASEÑA_FALLIDO: 'FFFDEBD0',
+      HOLD_TICKET: 'green',        
+      RESUME_TICKET: 'red',
     };
 
     // DATOS DE LA TABLA

@@ -133,23 +133,38 @@ export class TicketController {
     return this.ticketService.reopenTicket(id, req);
   }
 
-  @Put(':id/hold')
-async holdTicket(
-  @Param('id') id: string,
-  @Body() body: { reason: string },
-  @Req() req: Request,
-) {
-  if (!body.reason?.trim()) {
-    throw new BadRequestException('La razón del hold es obligatoria');
-  }
-  return this.ticketService.holdTicket(id, body.reason.trim(), req);
-}
+   @Put(':id/hold')
+  async holdTicket(
+    @Param('id') id: string,
+    @Body() body: { reason: string },
+    @Req() req: Request,
+  ) {
+    if (!body.reason?.trim()) {
+      throw new BadRequestException('La razón del hold es obligatoria');
+    }
 
-@Put(':id/resume')
-async resumeTicket(
-  @Param('id') id: string,
-  @Req() req: Request,
-) {
-  return this.ticketService.resumeTicket(id, req);
-}
+    // ✅ Capturar el ticket ANTES del cambio para auditoría
+    const oldTicket = await this.ticketService.findTicketById(id);
+    (req as any).oldValue = oldTicket;
+    (req as any).newValue = {
+      status: 'EN_HOLD',
+      holdReason: body.reason.trim(),
+      holdDate: new Date().toISOString(),
+    };
+
+    return this.ticketService.holdTicket(id, body.reason.trim(), req);
+  }
+
+  @Put(':id/resume')
+  async resumeTicket(
+    @Param('id') id: string,
+    @Req() req: Request,
+  ) {
+    // ✅ Capturar el ticket ANTES del cambio para auditoría
+    const oldTicket = await this.ticketService.findTicketById(id);
+    (req as any).oldValue = oldTicket;
+    (req as any).newValue = { status: 'ACTIVO' };
+
+    return this.ticketService.resumeTicket(id, req);
+  }
 }

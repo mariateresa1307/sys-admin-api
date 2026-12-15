@@ -45,6 +45,9 @@ export class AuditLog {
 
   @Column({ nullable: true })
   moduleId?: string;
+  
+  @Column({ nullable: true })
+  recordId?: string;
 
   @Column({ type: 'text', nullable: true })
   oldValue?: string;

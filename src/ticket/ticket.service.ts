@@ -66,7 +66,7 @@ export class TicketService {
         const tipoClienteNormalizado = this.normalizeTipoCliente(createTicketDto.tipoCliente, createTicketDto.incidentType);
 
 
-        
+
         const newTicket = this.ticketRepository.create({
           ...createTicketDto,
           // ✅ Guardar como string o array nativo de MongoDB. NO usar .join(', ')
@@ -76,7 +76,7 @@ export class TicketService {
           tiempoAsignadoOperador: 0,
           fechaAsignacionOpA: new Date(),
           historialAsignaciones: [],
-        
+
         });
         const savedTicket = await this.ticketRepository.save(newTicket);
         return Array.isArray(savedTicket) ? savedTicket[0]! : savedTicket;
@@ -94,9 +94,23 @@ export class TicketService {
 
 
   private normalizeStatus(status: any): string {
-  if (!status) return '';
-  return String(status).trim().toUpperCase().replace(/[\s-]+/g, '_');
-}
+    if (!status) return '';
+    return String(status).trim().toUpperCase().replace(/[\s-]+/g, '_');
+  }
+
+  private getStatusOrder(status: any): number {
+    const normalized = this.normalizeStatus(status);
+    switch (normalized) {
+      case 'EN_GESTION':
+      case 'EN_GESTION': return 1;
+      case 'EN_HOLD':
+      case 'HOLD':       return 2;   // ✅ tolera 'HOLD' sin prefijo
+      case 'ACTIVO':     return 3;
+      case 'CERRADO':    return 4;
+      default:           return 999;
+    }
+  }
+
   // Dentro de TicketService
   private normalizeTipoCliente(tipoCliente: string | string[] | undefined, incidentType?: string): string | string[] | undefined {
     if (tipoCliente === undefined || tipoCliente === null) return undefined;
@@ -113,7 +127,8 @@ export class TicketService {
     }
   }
 
-  async findAllPaginated(
+
+    async findAllPaginated(
     page = 1,
     limit = 10,
     filters: {
@@ -135,111 +150,92 @@ export class TicketService {
     const skip = page > 1 ? (page - 1) * take : 0;
     const where = await this.buildSearchFilter(filters);
 
-    console.log('🔍 [findAllPaginated] Where generado:', JSON.stringify(where, null, 2));
-
     const findOptions: Record<string, unknown> = {
-      skip,
-      take,
       order: { createdAt: 'DESC' },
     };
+    if (where) findOptions.where = where;
 
-    if (where) {
-      findOptions.where = where;
-    }
+    // ✅ 1. Traer TODOS los que coinciden (sin paginar en BD)
+    const allTickets = await this.ticketRepository.find(findOptions as any);
+    console.log(`📦 [findAllPaginated] Tickets que coinciden: ${allTickets.length}`);
 
-    const [data, total] = await Promise.all([
-      this.ticketRepository.find(findOptions as any)
-        .then(tickets => {
-          console.log(`📦 [findAllPaginated] Tickets encontrados en BD: ${tickets.length}`);
-          return Promise.all(
-            tickets.map(async (ticket) => {
-              // ✅ POBLACIÓN ROBUSTA: Soporta string, ObjectId nativo y array mixto
-              if (ticket.tipoCliente) {
-                try {
-                  const rawIds = Array.isArray(ticket.tipoCliente) ? ticket.tipoCliente : [ticket.tipoCliente];
-
-                  const validObjectIds = rawIds
-                    .map((id: any) => {
-                      if (typeof id === 'string') return id;
-                      if (id && typeof id === 'object') {
-                        const str = id.toString();
-                        const match = str.match(/ObjectId\(['"]?([0-9a-fA-F]{24})['"]?\)/);
-                        return match ? match[1] : str;
-                      }
-                      return null;
-                    })
-                    .filter((id: any): id is string => id && /^[0-9a-fA-F]{24}$/.test(id))
-                    .map((id: string) => new ObjectId(id));
-
-                  if (validObjectIds.length > 0) {
-                    const docs = await this.miscellaneousRepository.find({
-                      _id: { $in: validObjectIds }
-                    } as any);
-
-                    if (docs.length > 0) {
-                      // Preservar el formato original: array si era array, objeto si era string
-                      (ticket as any).tipoCliente = Array.isArray(ticket.tipoCliente) ? docs : docs[0];
-                    }
-                  }
-                } catch (error) {
-                  console.warn('⚠️ Error populando tipoCliente:', error);
-                }
-              }
-
-              if (Array.isArray(ticket.serviciosAfectados) && ticket.serviciosAfectados.length > 0) {
-                try {
-                  const idsValidos = ticket.serviciosAfectados
-                    .filter((id: any) => typeof id === 'string' && id.length === 24);
-
-                  if (idsValidos.length > 0) {
-                    const serviciosEncontrados = await this.serviceRepository.find({
-                      where: {
-                        _id: { $in: idsValidos.map((id: string) => new ObjectId(id)) }
-                      } as any
-                    });
-
-                    if (serviciosEncontrados.length > 0) {
-                      ticket.serviciosAfectados = serviciosEncontrados as any;
-                    }
-                  }
-                } catch (error) {
-                  console.warn('⚠️ Error populando serviciosAfectados:', error);
-                }
-              }
-
-              return ticket;
-            })
-          );
-        }),
-      where ? this.ticketRepository.count(where) : this.ticketRepository.count(),
-    ]);
-
-
-    const enrichedData = await this.enrichTicketsWithUsers(data);
-
-    const getStatusOrder = (status: any): number => {
-  const normalized = this.normalizeStatus(status);
-  switch (normalized) {
-    case 'EN_GESTION': return 1;
-    case 'ACTIVO': return 2;
-    case 'EN_HOLD': return 3;
-    case 'CERRADO': return 4;
-    default: return 999;
-  }
-};
-
-const sortedData = enrichedData.sort((a: any, b: any) => {
-  const orderA = getStatusOrder(a.status);
-  const orderB = getStatusOrder(b.status);
-      if (orderA === orderB) {
-        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-      }
-
-      return orderA - orderB;
+    // ✅ 2. Ordenar por STATUS antes de paginar (status → fecha DESC)
+    const sortedAll = allTickets.sort((a: any, b: any) => {
+      const orderA = this.getStatusOrder(a.status);
+      const orderB = this.getStatusOrder(b.status);
+      if (orderA !== orderB) return orderA - orderB;
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
 
+    const total = sortedAll.length;
+
+    // ✅ 3. Paginar en memoria (después del orden por status)
+    const pageData = sortedAll.slice(skip, skip + take);
+
+    // ✅ 4. Poblar SOLO la página actual (tipoCliente + serviciosAfectados)
+    const populated = await Promise.all(
+      pageData.map(async (ticket) => {
+        if (ticket.tipoCliente) {
+          try {
+            const rawIds = Array.isArray(ticket.tipoCliente) ? ticket.tipoCliente : [ticket.tipoCliente];
+
+            const validObjectIds = rawIds
+              .map((id: any) => {
+                if (typeof id === 'string') return id;
+                if (id && typeof id === 'object') {
+                  const str = id.toString();
+                  const match = str.match(/ObjectId\(['"]?([0-9a-fA-F]{24})['"]?\)/);
+                  return match ? match[1] : str;
+                }
+                return null;
+              })
+              .filter((id: any): id is string => id && /^[0-9a-fA-F]{24}$/.test(id))
+              .map((id: string) => new ObjectId(id));
+
+            if (validObjectIds.length > 0) {
+              const docs = await this.miscellaneousRepository.find({
+                _id: { $in: validObjectIds }
+              } as any);
+
+              if (docs.length > 0) {
+                (ticket as any).tipoCliente = Array.isArray(ticket.tipoCliente) ? docs : docs[0];
+              }
+            }
+          } catch (error) {
+            console.warn('⚠️ Error populando tipoCliente:', error);
+          }
+        }
+
+        if (Array.isArray(ticket.serviciosAfectados) && ticket.serviciosAfectados.length > 0) {
+          try {
+            const idsValidos = ticket.serviciosAfectados
+              .filter((id: any) => typeof id === 'string' && id.length === 24);
+
+            if (idsValidos.length > 0) {
+              const serviciosEncontrados = await this.serviceRepository.find({
+                where: {
+                  _id: { $in: idsValidos.map((id: string) => new ObjectId(id)) }
+                } as any
+              });
+
+              if (serviciosEncontrados.length > 0) {
+                ticket.serviciosAfectados = serviciosEncontrados as any;
+              }
+            }
+          } catch (error) {
+            console.warn('⚠️ Error populando serviciosAfectados:', error);
+          }
+        }
+
+        return ticket;
+      })
+    );
+
+    // ✅ 5. Enriquecer con usuarios (solo la página actual)
+    const enrichedData = await this.enrichTicketsWithUsers(populated);
+
     return {
-      data: sortedData,
+      data: enrichedData,
       total,
       page,
       limit: take,
@@ -304,28 +300,28 @@ const sortedData = enrichedData.sort((a: any, b: any) => {
     }
 
     if (filters.status?.trim()) {
-  const escapeRegex = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  
-  // Normaliza: 'en_hold' → ^en[\s_-]hold$ (coincide con 'EN_HOLD', 'EN HOLD', 'en-hold')
-  const buildPattern = (s: string) => {
-    const normalized = s.trim().toLowerCase().replace(/[\s_-]+/g, '_');
-    return '^' + normalized.split('_').map(escapeRegex).join('[\\s_-]') + '$';
-  };
+      const escapeRegex = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-  const statusArray = filters.status.split(',').map(s => s.trim()).filter(Boolean);
-  
-  if (statusArray.length > 1) {
-    andConditions.push({
-      status: { $in: statusArray.map(s => new RegExp(buildPattern(s), 'i')) },
-    });
-  } else if (statusArray.length === 1) {
-    andConditions.push({
-      status: new RegExp(buildPattern(statusArray[0]), 'i'),
-    });
-  }
-} else if (filters.excludeStatus?.trim()) {
-  andConditions.push({ status: { $not: new RegExp(`^${filters.excludeStatus.trim()}$`, 'i') } });
-}
+      // Normaliza: 'en_hold' → ^en[\s_-]hold$ (coincide con 'EN_HOLD', 'EN HOLD', 'en-hold')
+      const buildPattern = (s: string) => {
+        const normalized = s.trim().toLowerCase().replace(/[\s_-]+/g, '_');
+        return '^' + normalized.split('_').map(escapeRegex).join('[\\s_-]') + '$';
+      };
+
+      const statusArray = filters.status.split(',').map(s => s.trim()).filter(Boolean);
+
+      if (statusArray.length > 1) {
+        andConditions.push({
+          status: { $in: statusArray.map(s => new RegExp(buildPattern(s), 'i')) },
+        });
+      } else if (statusArray.length === 1) {
+        andConditions.push({
+          status: new RegExp(buildPattern(statusArray[0]), 'i'),
+        });
+      }
+    } else if (filters.excludeStatus?.trim()) {
+      andConditions.push({ status: { $not: new RegExp(`^${filters.excludeStatus.trim()}$`, 'i') } });
+    }
 
 
     if (filters.operatorId?.trim() || filters.primerNombre?.trim()) {
@@ -372,12 +368,12 @@ const sortedData = enrichedData.sort((a: any, b: any) => {
     if (filters.incidentType?.trim()) {
       andConditions.push({ incidentType: { $regex: filters.incidentType.trim(), $options: 'i' } });
     }
-if (filters.ttZoho?.trim()) {
-  const raw = filters.ttZoho.trim();
-  const normalized = raw.startsWith('#') ? raw : `#${raw}`;
-  const escaped = normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  andConditions.push({ ttZoho: { $regex: escaped, $options: 'i' } });
-}
+    if (filters.ttZoho?.trim()) {
+      const raw = filters.ttZoho.trim();
+      const normalized = raw.startsWith('#') ? raw : `#${raw}`;
+      const escaped = normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      andConditions.push({ ttZoho: { $regex: escaped, $options: 'i' } });
+    }
     if (filters.fechaInicioFalla?.trim()) {
       const fechaStr = filters.fechaInicioFalla.trim();
       const partes = fechaStr.split(/[-/]/);
@@ -506,7 +502,7 @@ if (filters.ttZoho?.trim()) {
     const newAsignado = String(updateData.operatorAsignado || '').trim();
     const asignacionCambio = newAsignado && newAsignado !== oldAsignado;
 
-   if (asignacionCambio && oldAsignado) {
+    if (asignacionCambio && oldAsignado) {
       const ahora = new Date();
       const fechaAsignacionAnterior = oldTicket.fechaAsignacionOpA || oldTicket.createdAt;
 
@@ -538,25 +534,25 @@ if (filters.ttZoho?.trim()) {
       );
     }
     //  Normalizar tipoCliente a array
-      if (updateData.tipoCliente !== undefined) {
+    if (updateData.tipoCliente !== undefined) {
       const incidentType = updateData.incidentType || oldTicket.incidentType;
       updateData.tipoCliente = this.normalizeTipoCliente(updateData.tipoCliente as any, incidentType);
     }
-    
+
     updateData.updatedAt = new Date();
 
-     const result = await this.ticketRepository.updateOne({ _id: objectId }, { $set: updateData });
+    const result = await this.ticketRepository.updateOne({ _id: objectId }, { $set: updateData });
     if (result.matchedCount === 0) throw new NotFoundException(`Ticket con ID ${id} no encontrado`);
 
 
-       // Si cambió la asignación, enviar NOTIFICACIÓN GENERAL a todos los operadores activos
+    // Si cambió la asignación, enviar NOTIFICACIÓN GENERAL a todos los operadores activos
     if (asignacionCambio) {
       try {
         const updatedTicket = await this.findTicketById(id);
-        
-        const userIdQuienAsigna = 
-          (req as any)?.user?._id?.toString() || 
-          (req as any)?.user?.id?.toString() || 
+
+        const userIdQuienAsigna =
+          (req as any)?.user?._id?.toString() ||
+          (req as any)?.user?.id?.toString() ||
           'SISTEMA';
 
         //  NOTIFICACIÓN GENERAL para todos los operadores activos
@@ -567,7 +563,7 @@ if (filters.ttZoho?.trim()) {
           ticketId: updatedTicket._id?.toString() || String(updatedTicket._id),
           ticketNumber: updatedTicket.caseNumber,
         });
-        
+
         this.logger.log(
           `🔔 Notificación general de reasignación enviada para ticket ${oldTicket.caseNumber}`
         );
@@ -641,7 +637,7 @@ if (filters.ttZoho?.trim()) {
       cerradoPor: userId,
     };
 
-        if (ticket.operatorAsignado && ticket.fechaAsignacionOpA) {
+    if (ticket.operatorAsignado && ticket.fechaAsignacionOpA) {
       const tiempoFinal = Math.max(
         0,
         Math.round((horaCierre.getTime() - new Date(ticket.fechaAsignacionOpA).getTime()) / 60000)
@@ -676,7 +672,7 @@ if (filters.ttZoho?.trim()) {
       { $set: updateData },
     );
 
-     if (req) {
+    if (req) {
       const userData = (req as any).user;
       await this.notificationsService.notifyTicketClosure(ticket, userData?._id?.toString() || 'SYSTEM');
     }
@@ -876,113 +872,113 @@ if (filters.ttZoho?.trim()) {
     return selected;
   }
 
- async holdTicket(id: string, reason: string, req?: Request): Promise<Ticket> {
-  let objectId: ObjectId;
-  try { objectId = new ObjectId(id); } catch { throw new BadRequestException('ID inválido'); }
+  async holdTicket(id: string, reason: string, req?: Request): Promise<Ticket> {
+    let objectId: ObjectId;
+    try { objectId = new ObjectId(id); } catch { throw new BadRequestException('ID inválido'); }
 
-  const ticket = await this.ticketRepository.findOne({ _id: objectId } as any);
-  if (!ticket) throw new NotFoundException(`Ticket ${id} no encontrado`);
+    const ticket = await this.ticketRepository.findOne({ _id: objectId } as any);
+    if (!ticket) throw new NotFoundException(`Ticket ${id} no encontrado`);
 
-  // ✅ Normalizar antes de comparar
-  const currentStatus = this.normalizeStatus(ticket.status);
+    // ✅ Normalizar antes de comparar
+    const currentStatus = this.normalizeStatus(ticket.status);
 
-  if (currentStatus === 'CERRADO') {
-    throw new BadRequestException('No se puede pausar un ticket cerrado');
-  }
-  if (currentStatus === 'EN_HOLD') {
-    throw new BadRequestException('El ticket ya está en hold');
-  }
-  if (currentStatus !== 'ACTIVO') {
-    throw new BadRequestException('Solo se pueden pausar tickets activos');
-  }
+    if (currentStatus === 'CERRADO') {
+      throw new BadRequestException('No se puede pausar un ticket cerrado');
+    }
+    if (currentStatus === 'EN_HOLD') {
+      throw new BadRequestException('El ticket ya está en hold');
+    }
+    if (currentStatus !== 'ACTIVO') {
+      throw new BadRequestException('Solo se pueden pausar tickets activos');
+    }
 
-  const userId = (req as any)?.user?._id?.toString() || (req as any)?.user?.id?.toString() || 'SYSTEM';
-  const ahora = new Date();
+    const userId = (req as any)?.user?._id?.toString() || (req as any)?.user?.id?.toString() || 'SYSTEM';
+    const ahora = new Date();
 
-  // ✅ Pausar el contador de tiempo asignado
-  const tiempoHastaHold = ticket.fechaAsignacionOpA
-    ? Math.max(0, Math.round((ahora.getTime() - new Date(ticket.fechaAsignacionOpA).getTime()) / 60000))
-    : 0;
-  const tiempoAcumulado = (ticket.tiempoAsignadoOperador || 0) + tiempoHastaHold;
+    // ✅ Pausar el contador de tiempo asignado
+    const tiempoHastaHold = ticket.fechaAsignacionOpA
+      ? Math.max(0, Math.round((ahora.getTime() - new Date(ticket.fechaAsignacionOpA).getTime()) / 60000))
+      : 0;
+    const tiempoAcumulado = (ticket.tiempoAsignadoOperador || 0) + tiempoHastaHold;
 
-  const updateData: any = {
-    status: TICKET_STATUS.HOLD,
-    holdReason: reason,
-    holdDate: ahora,
-    holdBy: userId,
-    holdCount: (ticket.holdCount || 0) + 1,
-    tiempoAsignadoOperador: tiempoAcumulado,  // ✅ Guarda el tiempo hasta el hold
-    updatedAt: ahora,
-  };
+    const updateData: any = {
+      status: TICKET_STATUS.HOLD,
+      holdReason: reason,
+      holdDate: ahora,
+      holdBy: userId,
+      holdCount: (ticket.holdCount || 0) + 1,
+      tiempoAsignadoOperador: tiempoAcumulado,  // ✅ Guarda el tiempo hasta el hold
+      updatedAt: ahora,
+    };
 
-  await this.ticketRepository.updateOne({ _id: objectId }, { $set: updateData });
+    await this.ticketRepository.updateOne({ _id: objectId }, { $set: updateData });
 
-  await this.notificationsService.notifyActiveUsers({
-    title: '⏸️ Ticket en Hold',
-    message: `El ticket ${ticket.caseNumber} ha sido pausado. Razón: ${reason}`,
-    type: 'ticket_hold',
-    ticketId: ticket._id.toString(),
-    ticketNumber: ticket.caseNumber,
-  });
+    await this.notificationsService.notifyActiveUsers({
+      title: '⏸️ Ticket en Hold',
+      message: `El ticket ${ticket.caseNumber} ha sido pausado. Razón: ${reason}`,
+      type: 'ticket_hold',
+      ticketId: ticket._id.toString(),
+      ticketNumber: ticket.caseNumber,
+    });
 
-  this.logger.log(`⏸️ [holdTicket] Ticket ${ticket.caseNumber} en hold por ${userId}`);
-  return this.findTicketById(id);
-}
-
-async resumeTicket(id: string, req?: Request): Promise<Ticket> {
-  let objectId: ObjectId;
-  try { objectId = new ObjectId(id); } catch { throw new BadRequestException('ID inválido'); }
-
-  const ticket = await this.ticketRepository.findOne({ _id: objectId } as any);
-  if (!ticket) throw new NotFoundException(`Ticket ${id} no encontrado`);
-
-  // ✅ Normalizar antes de comparar
-  const currentStatus = this.normalizeStatus(ticket.status);
-
-  if (currentStatus !== 'EN_HOLD') {
-    throw new BadRequestException('El ticket no está en hold');
+    this.logger.log(`⏸️ [holdTicket] Ticket ${ticket.caseNumber} en hold por ${userId}`);
+    return this.findTicketById(id);
   }
 
-  const ahora = new Date();
-  const tiempoEnHold = ticket.holdDate
-    ? Math.round((ahora.getTime() - new Date(ticket.holdDate).getTime()) / 60000)
-    : 0;
+  async resumeTicket(id: string, req?: Request): Promise<Ticket> {
+    let objectId: ObjectId;
+    try { objectId = new ObjectId(id); } catch { throw new BadRequestException('ID inválido'); }
 
-  const userId = (req as any)?.user?._id?.toString() || (req as any)?.user?.id?.toString() || 'SYSTEM';
+    const ticket = await this.ticketRepository.findOne({ _id: objectId } as any);
+    if (!ticket) throw new NotFoundException(`Ticket ${id} no encontrado`);
 
-  const historial = ticket.historialHolds || [];
-  historial.push({
-    operadorId: ticket.holdBy || userId,
-    operadorNombre: ticket.holdBy || userId,
-    desde: ticket.holdDate || ahora,
-    hasta: ahora,
-    duracionMinutos: tiempoEnHold,
-    razon: ticket.holdReason || 'Sin razón especificada',
-  });
+    // ✅ Normalizar antes de comparar
+    const currentStatus = this.normalizeStatus(ticket.status);
 
-  const updateData: any = {
-    status: TICKET_STATUS.ACTIVO,
-    holdReason: undefined,
-    holdDate: undefined,
-    holdBy: undefined,
-    tiempoEnHold: (ticket.tiempoEnHold || 0) + tiempoEnHold,
-    historialHolds: historial,
-    fechaAsignacionOpA: ahora,  // ✅ Reinicia el contador al reanudar
-    updatedAt: ahora,
-  };
+    if (currentStatus !== 'EN_HOLD') {
+      throw new BadRequestException('El ticket no está en hold');
+    }
 
-  await this.ticketRepository.updateOne({ _id: objectId }, { $set: updateData });
+    const ahora = new Date();
+    const tiempoEnHold = ticket.holdDate
+      ? Math.round((ahora.getTime() - new Date(ticket.holdDate).getTime()) / 60000)
+      : 0;
 
-  await this.notificationsService.notifyActiveUsers({
-    title: '▶️ Ticket Reanudado',
-    message: `El ticket ${ticket.caseNumber} ha sido reanudado después de ${tiempoEnHold} min en hold.`,
-    type: 'ticket_resume',
-    ticketId: ticket._id.toString(),
-    ticketNumber: ticket.caseNumber,
-  });
+    const userId = (req as any)?.user?._id?.toString() || (req as any)?.user?.id?.toString() || 'SYSTEM';
 
-  this.logger.log(`▶️ [resumeTicket] Ticket ${ticket.caseNumber} reanudado por ${userId}`);
-  return this.findTicketById(id);
-}
-  
+    const historial = ticket.historialHolds || [];
+    historial.push({
+      operadorId: ticket.holdBy || userId,
+      operadorNombre: ticket.holdBy || userId,
+      desde: ticket.holdDate || ahora,
+      hasta: ahora,
+      duracionMinutos: tiempoEnHold,
+      razon: ticket.holdReason || 'Sin razón especificada',
+    });
+
+    const updateData: any = {
+      status: TICKET_STATUS.ACTIVO,
+      holdReason: undefined,
+      holdDate: undefined,
+      holdBy: undefined,
+      tiempoEnHold: (ticket.tiempoEnHold || 0) + tiempoEnHold,
+      historialHolds: historial,
+      fechaAsignacionOpA: ahora,  // ✅ Reinicia el contador al reanudar
+      updatedAt: ahora,
+    };
+
+    await this.ticketRepository.updateOne({ _id: objectId }, { $set: updateData });
+
+    await this.notificationsService.notifyActiveUsers({
+      title: '▶️ Ticket Reanudado',
+      message: `El ticket ${ticket.caseNumber} ha sido reanudado después de ${tiempoEnHold} min en hold.`,
+      type: 'ticket_resume',
+      ticketId: ticket._id.toString(),
+      ticketNumber: ticket.caseNumber,
+    });
+
+    this.logger.log(`▶️ [resumeTicket] Ticket ${ticket.caseNumber} reanudado por ${userId}`);
+    return this.findTicketById(id);
+  }
+
 }
