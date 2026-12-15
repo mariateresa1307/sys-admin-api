@@ -65,6 +65,8 @@ export class TicketService {
 
         const tipoClienteNormalizado = this.normalizeTipoCliente(createTicketDto.tipoCliente, createTicketDto.incidentType);
 
+
+        
         const newTicket = this.ticketRepository.create({
           ...createTicketDto,
           // ✅ Guardar como string o array nativo de MongoDB. NO usar .join(', ')
@@ -90,6 +92,11 @@ export class TicketService {
     throw new BadRequestException('No se pudo generar un número de ticket único después de varios intentos. Intente nuevamente.');
   }
 
+
+  private normalizeStatus(status: any): string {
+  if (!status) return '';
+  return String(status).trim().toUpperCase().replace(/[\s-]+/g, '_');
+}
   // Dentro de TicketService
   private normalizeTipoCliente(tipoCliente: string | string[] | undefined, incidentType?: string): string | string[] | undefined {
     if (tipoCliente === undefined || tipoCliente === null) return undefined;
@@ -210,16 +217,20 @@ export class TicketService {
 
     const enrichedData = await this.enrichTicketsWithUsers(data);
 
-    const statusOrder: Record<string, number> = {
-      [TICKET_STATUS.EN_GESTION]: 1,
-      [TICKET_STATUS.ACTIVO]: 2,
-      [TICKET_STATUS.CERRADO]: 3,
-    };
+    const getStatusOrder = (status: any): number => {
+  const normalized = this.normalizeStatus(status);
+  switch (normalized) {
+    case 'EN_GESTION': return 1;
+    case 'ACTIVO': return 2;
+    case 'EN_HOLD': return 3;
+    case 'CERRADO': return 4;
+    default: return 999;
+  }
+};
 
-    const sortedData = enrichedData.sort((a: any, b: any) => {
-      const orderA = statusOrder[a.status] || 999;
-      const orderB = statusOrder[b.status] || 999;
-
+const sortedData = enrichedData.sort((a: any, b: any) => {
+  const orderA = getStatusOrder(a.status);
+  const orderB = getStatusOrder(b.status);
       if (orderA === orderB) {
         return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
       }
@@ -293,15 +304,28 @@ export class TicketService {
     }
 
     if (filters.status?.trim()) {
-      const statusArray = filters.status.split(',').map(s => s.trim()).filter(Boolean);
-      if (statusArray.length > 1) {
-        andConditions.push({ status: { $in: statusArray.map(s => new RegExp(`^${s}$`, 'i')) } });
-      } else if (statusArray.length === 1) {
-        andConditions.push({ status: new RegExp(`^${statusArray[0]}$`, 'i') });
-      }
-    } else if (filters.excludeStatus?.trim()) {
-      andConditions.push({ status: { $not: new RegExp(`^${filters.excludeStatus.trim()}$`, 'i') } });
-    }
+  const escapeRegex = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  
+  // Normaliza: 'en_hold' → ^en[\s_-]hold$ (coincide con 'EN_HOLD', 'EN HOLD', 'en-hold')
+  const buildPattern = (s: string) => {
+    const normalized = s.trim().toLowerCase().replace(/[\s_-]+/g, '_');
+    return '^' + normalized.split('_').map(escapeRegex).join('[\\s_-]') + '$';
+  };
+
+  const statusArray = filters.status.split(',').map(s => s.trim()).filter(Boolean);
+  
+  if (statusArray.length > 1) {
+    andConditions.push({
+      status: { $in: statusArray.map(s => new RegExp(buildPattern(s), 'i')) },
+    });
+  } else if (statusArray.length === 1) {
+    andConditions.push({
+      status: new RegExp(buildPattern(statusArray[0]), 'i'),
+    });
+  }
+} else if (filters.excludeStatus?.trim()) {
+  andConditions.push({ status: { $not: new RegExp(`^${filters.excludeStatus.trim()}$`, 'i') } });
+}
 
 
     if (filters.operatorId?.trim() || filters.primerNombre?.trim()) {
@@ -852,23 +876,34 @@ if (filters.ttZoho?.trim()) {
     return selected;
   }
 
-  async holdTicket(id: string, reason: string, req?: Request): Promise<Ticket> {
+ async holdTicket(id: string, reason: string, req?: Request): Promise<Ticket> {
   let objectId: ObjectId;
   try { objectId = new ObjectId(id); } catch { throw new BadRequestException('ID inválido'); }
 
   const ticket = await this.ticketRepository.findOne({ _id: objectId } as any);
   if (!ticket) throw new NotFoundException(`Ticket ${id} no encontrado`);
 
-  if (ticket.status === TICKET_STATUS.CERRADO) {
+  // ✅ Normalizar antes de comparar
+  const currentStatus = this.normalizeStatus(ticket.status);
+
+  if (currentStatus === 'CERRADO') {
     throw new BadRequestException('No se puede pausar un ticket cerrado');
   }
-
-  if (ticket.status === TICKET_STATUS.HOLD) {
+  if (currentStatus === 'EN_HOLD') {
     throw new BadRequestException('El ticket ya está en hold');
+  }
+  if (currentStatus !== 'ACTIVO') {
+    throw new BadRequestException('Solo se pueden pausar tickets activos');
   }
 
   const userId = (req as any)?.user?._id?.toString() || (req as any)?.user?.id?.toString() || 'SYSTEM';
   const ahora = new Date();
+
+  // ✅ Pausar el contador de tiempo asignado
+  const tiempoHastaHold = ticket.fechaAsignacionOpA
+    ? Math.max(0, Math.round((ahora.getTime() - new Date(ticket.fechaAsignacionOpA).getTime()) / 60000))
+    : 0;
+  const tiempoAcumulado = (ticket.tiempoAsignadoOperador || 0) + tiempoHastaHold;
 
   const updateData: any = {
     status: TICKET_STATUS.HOLD,
@@ -876,12 +911,12 @@ if (filters.ttZoho?.trim()) {
     holdDate: ahora,
     holdBy: userId,
     holdCount: (ticket.holdCount || 0) + 1,
+    tiempoAsignadoOperador: tiempoAcumulado,  // ✅ Guarda el tiempo hasta el hold
     updatedAt: ahora,
   };
 
   await this.ticketRepository.updateOne({ _id: objectId }, { $set: updateData });
 
-  // Notificación a todos los operadores activos
   await this.notificationsService.notifyActiveUsers({
     title: '⏸️ Ticket en Hold',
     message: `El ticket ${ticket.caseNumber} ha sido pausado. Razón: ${reason}`,
@@ -901,7 +936,10 @@ async resumeTicket(id: string, req?: Request): Promise<Ticket> {
   const ticket = await this.ticketRepository.findOne({ _id: objectId } as any);
   if (!ticket) throw new NotFoundException(`Ticket ${id} no encontrado`);
 
-  if (ticket.status !== TICKET_STATUS.HOLD) {
+  // ✅ Normalizar antes de comparar
+  const currentStatus = this.normalizeStatus(ticket.status);
+
+  if (currentStatus !== 'EN_HOLD') {
     throw new BadRequestException('El ticket no está en hold');
   }
 
@@ -910,9 +948,9 @@ async resumeTicket(id: string, req?: Request): Promise<Ticket> {
     ? Math.round((ahora.getTime() - new Date(ticket.holdDate).getTime()) / 60000)
     : 0;
 
-  // Registrar en historial
-  const historial = ticket.historialHolds || [];
   const userId = (req as any)?.user?._id?.toString() || (req as any)?.user?.id?.toString() || 'SYSTEM';
+
+  const historial = ticket.historialHolds || [];
   historial.push({
     operadorId: ticket.holdBy || userId,
     operadorNombre: ticket.holdBy || userId,
@@ -929,12 +967,12 @@ async resumeTicket(id: string, req?: Request): Promise<Ticket> {
     holdBy: undefined,
     tiempoEnHold: (ticket.tiempoEnHold || 0) + tiempoEnHold,
     historialHolds: historial,
+    fechaAsignacionOpA: ahora,  // ✅ Reinicia el contador al reanudar
     updatedAt: ahora,
   };
 
   await this.ticketRepository.updateOne({ _id: objectId }, { $set: updateData });
 
-  // Notificación
   await this.notificationsService.notifyActiveUsers({
     title: '▶️ Ticket Reanudado',
     message: `El ticket ${ticket.caseNumber} ha sido reanudado después de ${tiempoEnHold} min en hold.`,
